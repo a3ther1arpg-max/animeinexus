@@ -8,7 +8,7 @@ import { Player, SCALE } from '../entities/Player';
 import { Luffy } from '../entities/Luffy';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { Naruto } from '../entities/Naruto';
-import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES } from '../spriteOverrides';
+import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
 import { Controls } from '../input';
 import { Hud } from '../ui/Hud';
 import type { CharacterId, NetLink, NetMsg } from '../net';
@@ -164,7 +164,7 @@ export class GameScene extends Phaser.Scene {
       this.load.spritesheet(sheet.texture, sheet.url, { frameWidth: OVERRIDE_ANCHOR.w, frameHeight: OVERRIDE_ANCHOR.h });
     }
     for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
-      this.load.spritesheet(tex, url, { frameWidth: OVERRIDE_ANCHOR.w, frameHeight: OVERRIDE_ANCHOR.h });
+      this.load.spritesheet(tex, url, { frameWidth: stripFrameWidth(tex), frameHeight: OVERRIDE_ANCHOR.h });
     }
     this.load.image('hud_naruto', SCREEN_IMAGES.hud_naruto);
     this.load.image('hud_goku', SCREEN_IMAGES.hud_goku);

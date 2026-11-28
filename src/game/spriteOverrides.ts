@@ -39,6 +39,19 @@ export const SPRITE_OVERRIDES = [
 
 export const OVERRIDE_ANCHOR = { w: 256, h: 300, feetY: 280, ax: 128 };
 
+/** Strips whose poses reach far sideways use wider cells; the feet stay on the cell centre. */
+export const WIDE_STRIPS: Record<string, number> = {
+  luffy_gear_elastic: 448,
+  luffy_gear_punch: 448,
+  luffy_haki_punch: 448,
+  sage_rasen_charge: 448,
+  sage_rasen_throw: 448,
+};
+
+export function stripFrameWidth(texture: string): number {
+  return WIDE_STRIPS[texture] ?? OVERRIDE_ANCHOR.w;
+}
+
 /** Uploaded movement strips face right; generated directional rows do not. */
 export function shouldMirrorMovement(key: string, facing: -1 | 1): boolean {
   return facing === -1 && SPRITE_OVERRIDES.some((sheet) => sheet.keys.includes(key));

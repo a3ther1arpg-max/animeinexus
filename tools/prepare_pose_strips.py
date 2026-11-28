@@ -75,8 +75,6 @@ def place(part: np.ndarray, body: np.ndarray, scale: float, width: int) -> np.nd
     fx, feet = feet_center(body)
     img = Image.fromarray(part)
     resized = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.Resampling.LANCZOS)
-    frame = Image.new("RGBA", (width, H))
-    frame.alpha_composite(resized, (0, 0), (0, 0)) if False else None
     dx, dy = round(width / 2 - fx * scale), round(FEET - feet * scale)
     canvas = Image.new("RGBA", (width + 2000, H + 2000))
     canvas.alpha_composite(resized, (dx + 1000, dy + 1000))
@@ -151,6 +149,9 @@ def reanchor(current: Path, output: Path, name: str) -> None:
         labels, count = ndimage.label(ndimage.binary_dilation(body, iterations=2))
         sizes = ndimage.sum(body, labels, range(1, count + 1))
         main = (labels == (int(np.argmax(sizes)) + 1)) & body
+        xs = np.where(main)[1]
+        cell[:, :max(0, xs.min() - 30)] = 0
+        cell[:, xs.max() + 30:] = 0
         frames.append(place(cell, main, 1.0, 256))
     save(frames, output, name)
 

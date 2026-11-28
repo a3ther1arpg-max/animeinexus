@@ -9,6 +9,8 @@ import {
   LUFFY_CHARGE_TEXTURES,
   LUFFY_GEAR_SPECIAL_A_FRAMES,
   LUFFY_GEAR_SPECIAL_B_FRAMES,
+  LUFFY_GEAR_ELASTIC_HIT_FRAME,
+  LUFFY_PUNCH_HIT_FRAME,
   type LuffyForm,
 } from '../luffyAnimationRules';
 type Action = 'none' | 'punch' | 'special-a' | 'special-b' | 'transform-a' | 'transform-b';
@@ -43,7 +45,7 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
     make('luffy:special-b','luffy_bazooka_b',ALL,16);
     make('luffy_haki:special-a','luffy_haki_gatling_a',ALL,15);
     make('luffy_haki:special-b','luffy_haki_gatling_b',ALL,13);
-    make('luffy_gear:special-a','luffy_gear_elastic',LUFFY_GEAR_SPECIAL_A_FRAMES,14);
+    make('luffy_gear:special-a','luffy_gear_elastic',LUFFY_GEAR_SPECIAL_A_FRAMES,16);
     make('luffy_gear:special-b','luffy_gear_elastic',LUFFY_GEAR_SPECIAL_B_FRAMES,14);
     make('luffy:transform-haki','luffy_haki_transform',ALL,12);
     make('luffy:transform-gear-a','luffy_gear_transform_a',ALL,12);
@@ -58,10 +60,10 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
     this.setScale(SCALE).setCollideWorldBounds(true); this.syncAnchor();
     this.on(Phaser.Animations.Events.ANIMATION_UPDATE,(anim: Phaser.Animations.Animation,frame: Phaser.Animations.AnimationFrame)=>{
       if (this.dead) return;
-      if (this.action==='punch' && frame.index===5) this.attack('punch');
+      if (this.action==='punch' && frame.index===LUFFY_PUNCH_HIT_FRAME[this.form]) this.attack('punch');
       if (this.action==='special-b') {
         if (this.form==='haki' && frame.index>=2 && frame.index<=7) this.attack('gatling');
-        else if (frame.index===4) this.attack(this.form==='gear'?'elastic':'bazooka');
+        else if (frame.index===(this.form==='gear'?LUFFY_GEAR_ELASTIC_HIT_FRAME:4)) this.attack(this.form==='gear'?'elastic':'bazooka');
       }
     });
     this.on(Phaser.Animations.Events.ANIMATION_COMPLETE,(anim: Phaser.Animations.Animation)=>{
@@ -118,5 +120,5 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
     }
     this.syncAnchor();
   }
-  private syncAnchor(){const a=OVERRIDE_ANCHOR;this.setScale(SCALE).setOrigin(.5,a.feetY/a.h);const b=this.body as Phaser.Physics.Arcade.Body;b.setSize(55,180,false);b.setOffset(a.ax-27.5,a.feetY-180);}
+  private syncAnchor(){const a=OVERRIDE_ANCHOR;this.setScale(SCALE).setOrigin(.5,a.feetY/a.h);const b=this.body as Phaser.Physics.Arcade.Body;b.setSize(55,180,false);b.setOffset(this.frame.width/2-27.5,a.feetY-180);}
 }

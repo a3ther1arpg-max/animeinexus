@@ -35,3 +35,4 @@ use the editor.
 - Determine movement mirroring from the active override key, not the form, because uploaded strips face right while generated sheets contain separate directional rows.
 - Normalize mixed-sheet body sizes through spriteGeometry and transmit the actual scale online; aura extents must not determine fighter size or hitboxes.
 - Room links bind one opposite-role peer and clear search timers on handshake completion; match ownership, not renderer cleanup, closes the connection.
+- Fighter strips are rebuilt from original sheets by tools/prepare_pose_strips.py with one scale per animation and feet centred in the cell; strips that reach sideways use wider cells listed in WIDE_STRIPS, and entities derive horizontal anchors from the current frame width — so wide poses never get shifted or cut.

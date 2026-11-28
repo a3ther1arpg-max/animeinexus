@@ -58,10 +58,10 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
         scene.anims.create({ key, frames: frames.map((frame) => ({ key: tex, frame })), frameRate, repeat });
     };
     for (const [action, tex, frames, fps, repeat] of [
-      ['idle','sage_idle',ALL,7,-1], ['walk','sage_walk',ALL,10,-1], ['run','sage_run',ALL,14,-1],
+      ['idle','sage_idle',[0,1,2,3,4,5,6,7,8,9],8,-1], ['walk','sage_walk',ALL,10,-1], ['run','sage_run',ALL,14,-1],
       ['jump','sage_air',[1,2,3,4],12,0], ['fall','sage_air',[5],8,0], ['land','sage_air',[6,7],14,0],
       ['punch','sage_punch',ALL,18,0], ['charge-start','sage_charge_start',ALL,12,0], ['charge-loop','sage_charge_loop',ALL,12,-1],
-      ['rasen-charge','sage_rasen_charge',[0,1,2,3,4,5,6,7,8],14,0], ['rasen-throw','sage_rasen_throw',[0,1,2,3,4,5],14,0],
+      ['rasen-charge','sage_rasen_charge',[0,1,2,3,4,5,6,7,8,9],14,0], ['rasen-throw','sage_rasen_throw',[0,1,2,3,4,5,6,7],14,0],
     ] as const) make(`sage:${action}`, tex, [...frames], fps, repeat);
     make('naruto:sage-transform-a','sage_transform_a',ALL,12,0);
     make('naruto:sage-transform-b','sage_transform_b',ALL,12,0);
@@ -300,6 +300,6 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
     const bw = BODY_W / k, bh = BODY_H / k;
     const body = this.body as Phaser.Physics.Arcade.Body;
     if (body.sourceWidth !== bw) body.setSize(bw, bh, false);
-    body.setOffset(ox * a.w - bw / 2, a.feetY - bh);
+    body.setOffset(this.frame.width / 2 - bw / 2, a.feetY - bh);
   }
 }
