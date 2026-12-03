@@ -15,7 +15,7 @@ const BODY_H = 180;
 const HITSTUN_MS = 260;
 const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
 
-type Action = 'none' | 'punch' | 'ras-charge' | 'ras-dash' | 'ras-hit' | 'transform' | 'untransform' | 'sage-transform-a' | 'sage-transform-b' | 'rasen-charge' | 'rasen-throw';
+type Action = 'combo' | 'none' | 'punch' | 'ras-charge' | 'ras-dash' | 'ras-hit' | 'transform' | 'untransform' | 'sage-transform-a' | 'sage-transform-b' | 'rasen-charge' | 'rasen-throw';
 export type NarutoForm = 'normal' | 'kyubi' | 'sage';
 
 /** Naruto: chakra no lugar do ki, soco (E) e Rasengan (Q). Todas as tiras olham para a direita. */
@@ -67,7 +67,10 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
     make('naruto:sage-transform-b','sage_transform_b',ALL,12,0);
     make('naruto:death','naruto_death',[0,1,2,3,4,5,6,7,8,9,10],13,0);
     make('sage:untransform','sage_transform_b',[7,6,5,4,3,2,1,0],14,0);
-    make('naruto:idle', 'naruto_idle', ALL, 7, -1);
+    make('naruto:combo','naruto_combo',ALL,17,0);
+    make('sage:combo','sage_combo',ALL,16,0);
+    make('kyubi:combo','naruto_kyubi_punch',ALL,19,0);
+    make('naruto:idle' , 'naruto_idle', ALL, 7, -1);
     make('naruto:walk', 'naruto_walk', ALL, 10, -1);
     make('naruto:run', 'naruto_run', ALL, 14, -1);
     make('naruto:jump', 'naruto_air', [2, 3], 10, 0);
@@ -106,6 +109,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
 
     this.on(Phaser.Animations.Events.ANIMATION_UPDATE, (anim: Phaser.Animations.Animation, frame: Phaser.Animations.AnimationFrame) => {
       if (this.action === 'rasen-throw' && frame.index === 2) this.emit('fire', this.x + this.facing * 65, this.y - 70, this.facing, 1, 'rasenshuriken');
+      if (this.action === 'combo' && anim.key.endsWith(':combo') && frame.index === (this.sage ? 6 : 5)) this.melee(106, (this.sage ? 12 : 9) * this.dmgMult);
       if (this.action === 'punch' && anim.key.endsWith(':punch') && frame.index === 5) this.melee(95, PUNCH_DAMAGE * this.dmgMult);
       if (this.action === 'ras-hit' && !this.hitDone && frame.index >= 5) {
         this.hitDone = true;
@@ -121,7 +125,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
       if (k === 'rasen-charge') this.setAction('rasen-throw');
       if (k === 'rasen-throw') this.action = 'none';
       if (k === 'charge-start') this.chargeIntroDone = true;
-      if (k === 'punch' || k === 'ras-hit') this.action = 'none';
+      if (k === 'combo' || k === 'punch' || k === 'ras-hit') this.action = 'none';
       if (k === 'ras-charge') this.setAction('ras-dash');
       if (k === 'ras-dash') this.setAction('ras-hit');
       if (k === 'transform') this.finishTransform();
@@ -131,7 +135,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
 
   private melee(reach: number, dmg: number): void {
     const rect = new Phaser.Geom.Rectangle(this.facing === 1 ? this.x : this.x - reach, this.y - 95, reach, 70);
-    this.emit('melee', rect, dmg, this.facing);
+    this.emit('melee', rect, dmg, this.facing, this.action === 'punch' ? 65 : 260);
   }
 
   private setAction(a: Exclude<Action, 'none'>): void {
@@ -245,7 +249,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
           this.emit('no-ki');
           this.emit('hint', 'Modo 1 cauda precisa de chakra cheio: segure C');
         }
-      } else if (c.pressed('punch')) this.setAction('punch');
+      } else if (c.pressed('punch')) this.setAction(c.nextHit(this.form) ? 'combo' : 'punch');
       else if (c.pressed('shoot') && onGround) {
         if (this.power.ki >= cost) {
           this.power.spendKi(cost);

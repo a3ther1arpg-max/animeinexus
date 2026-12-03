@@ -1,11 +1,13 @@
 import { supabase } from '@/integrations/supabase/client';
 
-export type CharacterId = 'goku' | 'naruto' | 'luffy';
+export type CharacterId = 'goku' | 'naruto' | 'luffy' | 'frieren';
 
 /** Mensagens trocadas entre os dois jogadores. */
 export type NetMsg =
   | { t: 'hello'; ch: CharacterId }
   | { t: 's'; x: number; y: number; tex: string; fr: number | string; flip: boolean; ox: number; oy: number; scale: number; hp: number; en: number; form: string }
+  | { t: 'grab'; x: number; y: number }
+  | { t: 'release'; damage: number; dir: number }
   | { t: 'hit'; dmg: number; dir: number; knockback?: number }
   | { t: 'ball'; x: number; y: number; dir: number; size: number; form: string }
   | { t: 'death'; deaths: number }

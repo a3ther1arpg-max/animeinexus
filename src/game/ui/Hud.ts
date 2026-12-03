@@ -5,6 +5,11 @@ import type { CharacterId } from '../net';
 type Bar = { y0: number; y1: number; tl: number; tr: number; bl: number; br: number };
 const GEOMETRY: Record<CharacterId, { hp: Bar; en: Bar; panelW?: number; top?: number }> = {
   // Medido na arte hud_luffy (1920x639, área transparente acima de y=142).
+  frieren: {
+    panelW: 2172, top: 150,
+    hp: { y0: 324, y1: 372, tl: 424, tr: 2064, bl: 392, br: 2016 },
+    en: { y0: 416, y1: 462, tl: 378, tr: 1966, bl: 346, br: 1920 },
+  },
   luffy: {
     panelW: 1920,
     top: 130,
@@ -81,6 +86,6 @@ export class Hud {
     }
     this.fill(geo.en, energy / 100, enColor);
     this.hpText.setText(`VIDA ${Math.ceil(hp)}`);
-    this.enText.setText(`${this.ch === 'naruto' ? 'CHAKRA' : this.ch === 'luffy' ? 'ENERGIA' : 'KI'} ${Math.floor(energy)}%`);
+    this.enText.setText(`${this.ch === 'frieren' ? 'MANA' : this.ch === 'naruto' ? 'CHAKRA' : this.ch === 'luffy' ? 'ENERGIA' : 'KI'} ${Math.floor(energy)}%`);
   }
 }

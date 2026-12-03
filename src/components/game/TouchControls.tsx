@@ -27,6 +27,7 @@ function Btn({ img, action, label, className }: { img: string; action: Action; l
 }
 
 const TRANSFORM_LABELS: Record<CharacterId, [string, string]> = {
+  frieren: ["Cajado", "Cajado"],
   goku: ["Kaioken", "Super Sayajin"],
   naruto: ["Modo Sábio", "Modo 1 cauda"],
   luffy: ["Haki", "Gear Second"],
@@ -54,7 +55,7 @@ export function TouchControls({ character }: { character: CharacterId }) {
       </div>
       <div className="absolute bottom-[4vmin] right-[3vmin] grid grid-cols-4 items-end gap-[1.5vmin]">
         <Btn img={SCREEN_IMAGES.touch_k} action="kaioken" label={`Transformar I (${t1})`} className={size} />
-        <Btn img={SCREEN_IMAGES.touch_g} action="ssj" label={`Transformar II (${t2})`} className={size} />
+        {character !== "frieren" ? <Btn img={SCREEN_IMAGES.touch_g} action="ssj" label={`Transformar II (${t2})`} className={size} /> : <span />}
         <Btn img={SCREEN_IMAGES.btn_special} action="charge" label="Carregar energia" className={`${size} opacity-90`} />
         <Btn img={SCREEN_IMAGES.touch_jump} action="jump" label="Pular" className={size} />
         <Btn img={SCREEN_IMAGES.touch_run} action="run" label="Correr (segurar)" className={size} />

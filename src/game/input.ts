@@ -1,19 +1,19 @@
-import * as Phaser from 'phaser';
+import * as Phaser from "phaser";
 
-import { consumeTouchPress, touchState, type Action } from './touch';
+import { consumeTouchPress, touchState, type Action } from "./touch";
 export { touchState, type Action };
 
 const KEYMAP: Record<Action, string[]> = {
-  left: ['LEFT', 'A'],
-  right: ['RIGHT', 'D'],
-  jump: ['SPACE', 'UP', 'W'],
-  run: ['SHIFT'],
-  charge: ['C'],
-  shoot: ['Q'],
-  punch: ['E'],
-  ssj: ['G'],
-  kaioken: ['K'],
-  restore: ['H'],
+  left: ["LEFT", "A"],
+  right: ["RIGHT", "D"],
+  jump: ["SPACE", "UP", "W"],
+  run: ["SHIFT"],
+  charge: ["C"],
+  shoot: ["Q"],
+  punch: [],
+  ssj: ["G"],
+  kaioken: ["K"],
+  restore: ["H"],
 };
 
 /** Teclado + toque juntos; `pressed` = apertou neste frame. */
@@ -22,9 +22,39 @@ export class Controls {
   private prev: Partial<Record<Action, boolean>> = {};
   private now: Partial<Record<Action, boolean>> = {};
 
-  constructor(scene: Phaser.Scene) {
+  private attackUntil = 0;
+  private comboUntil = 0;
+  private comboForm = "";
+  resetCombo() {
+    this.comboUntil = this.attackUntil = 0;
+  }
+  nextHit(form: string) {
+    const follow = this.comboForm === form && performance.now() < this.comboUntil;
+    this.comboForm = form;
+    this.comboUntil = follow ? 0 : performance.now() + 1050;
+    return follow;
+  }
+
+  constructor(
+    scene: Phaser.Scene,
+    private training = true,
+  ) {
+    const canvas = scene.game.canvas;
+    const attack = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && e.button === 0) this.attackUntil = performance.now() + 480;
+    };
+    const clear = () => this.resetCombo();
+    canvas.addEventListener("pointerdown", attack);
+    window.addEventListener("blur", clear);
+    const cleanup = () => {
+      canvas.removeEventListener("pointerdown", attack);
+      window.removeEventListener("blur", clear);
+      scene.events.off("destroy", cleanup);
+    };
+    scene.events.once("shutdown", cleanup);
+    scene.events.once("destroy", cleanup);
     const kb = scene.input.keyboard;
-    if (!kb) throw new Error('Keyboard input is unavailable');
+    if (!kb) throw new Error("Keyboard input is unavailable");
     const K = Phaser.Input.Keyboard.KeyCodes as unknown as Record<string, number>;
     this.keys = Object.fromEntries(
       (Object.keys(KEYMAP) as Action[]).map((a) => [a, KEYMAP[a].map((k) => kb.addKey(K[k] ?? 0))]),
@@ -36,6 +66,7 @@ export class Controls {
     this.now = {};
     for (const a of Object.keys(KEYMAP) as Action[]) {
       const tapped = consumeTouchPress(a);
+      if (a === "punch" && tapped) this.attackUntil = performance.now() + 480;
       this.now[a] = tapped || touchState[a] || this.keys[a].some((k) => k.isDown);
     }
   }
@@ -44,6 +75,12 @@ export class Controls {
     return !!this.now[a];
   }
   pressed(a: Action): boolean {
+    if (a === "restore" && !this.training) return false;
+    if (a === "punch") {
+      const buffered = performance.now() < this.attackUntil;
+      this.attackUntil = 0;
+      return buffered;
+    }
     return !!this.now[a] && !this.prev[a];
   }
 }

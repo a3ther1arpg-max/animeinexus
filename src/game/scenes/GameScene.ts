@@ -5,6 +5,7 @@ import { FIGHTER_STRIPS, SCREEN_IMAGES } from '../fighterAssets';
 import type { FormId } from '../forms';
 import { FORM_IDS, FORM_LABEL, KI_BALL_DAMAGE, RESPAWN_FALL_DAMAGE, attackDamage } from '../forms';
 import { Player, SCALE } from '../entities/Player';
+import { Frieren } from '../entities/Frieren';
 import { Luffy } from '../entities/Luffy';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { Naruto } from '../entities/Naruto';
@@ -20,7 +21,7 @@ export interface GameConfig {
   net?: NetLink;
 }
 
-type Fighter = Player | Naruto | Luffy;
+type Fighter = Player | Naruto | Luffy | Frieren;
 interface Target {
   bounds(): Phaser.Geom.Rectangle;
   hit(dmg: number, dir: number, knockback?: number): void;
@@ -82,7 +83,7 @@ class Remote implements Target {
   private tx = 0;
   private ty = 0;
   constructor(private scene: Phaser.Scene, private net: NetLink, x: number, y: number) {
-    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
+    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'frieren' ? 'frieren_idle' : net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
     this.sprite.setOrigin(0.5, OVERRIDE_ANCHOR.feetY / OVERRIDE_ANCHOR.h);
     this.tx = x;
     this.ty = y;
@@ -114,6 +115,8 @@ class Remote implements Target {
 
 export class GameScene extends Phaser.Scene {
   private cfg!: GameConfig;
+  private grabbed: Dummy | Remote | undefined;
+  private heldMs = 0;
   private controls!: Controls;
   private player!: Fighter;
   private spawn = { x: 480, y: 300 };
@@ -146,6 +149,7 @@ export class GameScene extends Phaser.Scene {
 
   init(data: GameConfig): void {
     this.cfg = data;
+    this.grabbed = undefined; this.heldMs = this.invulnerable = 0;
     this.solids = [];
     this.dummies = [];
     this.remote = undefined;
@@ -163,7 +167,14 @@ export class GameScene extends Phaser.Scene {
     for (const sheet of new Map(SPRITE_OVERRIDES.map((s) => [s.texture, s])).values()) {
       this.load.spritesheet(sheet.texture, sheet.url, { frameWidth: OVERRIDE_ANCHOR.w, frameHeight: OVERRIDE_ANCHOR.h });
     }
+    const newSheets = ['naruto_walk','naruto_run','naruto_air','naruto_combo','sage_punch','sage_combo',
+      'luffy_kick','luffy_haki_kick','luffy_gear_kick','bell','gatling','frieren_idle','frieren_walk',
+      'frieren_run','frieren_air','frieren_cast','staff_walk','staff_run','staff_air','summon'];
+    for(const key of newSheets) this.load.spritesheet(key,'/fighters-v2/'+key+'.webp',{frameWidth:256,frameHeight:300});
+    this.load.image('hud_frieren','/fighters-v2/hud.webp');
+    this.load.image('ki_ball_magic','/fighters-v2/magic.webp');
     for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
+      if(newSheets.includes(tex) || ['luffy_gear_elastic','luffy_haki_gatling_a','luffy_haki_gatling_b'].includes(tex)) continue;
       this.load.spritesheet(tex, url, { frameWidth: stripFrameWidth(tex), frameHeight: OVERRIDE_ANCHOR.h });
     }
     this.load.image('hud_naruto', SCREEN_IMAGES.hud_naruto);
@@ -176,7 +187,8 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     const { width, height } = this.scale;
-    this.controls = new Controls(this);
+    this.controls = new Controls(this,this.cfg.mode==='single');
+    Frieren.createAnimations(this);
     Player.createAnimations(this);
     Naruto.createAnimations(this);
     Luffy.createAnimations(this);
@@ -191,7 +203,7 @@ export class GameScene extends Phaser.Scene {
     if (this.cfg.mode === 'multi') this.buildArena();
     else this.buildTrainingGround();
 
-    const C = this.cfg.character === 'naruto' ? Naruto : this.cfg.character === 'luffy' ? Luffy : Player;
+    const C = this.cfg.character === 'frieren' ? Frieren : this.cfg.character === 'naruto' ? Naruto : this.cfg.character === 'luffy' ? Luffy : Player;
     this.player = new C(this, this.spawn.x, this.spawn.y, this.controls);
     this.player.setDepth(5);
     for (const s of this.solids) this.physics.add.collider(this.player, s);
@@ -201,9 +213,11 @@ export class GameScene extends Phaser.Scene {
     this.remoteBalls = this.physics.add.group({ allowGravity: false });
 
     this.player.on('fire', (x: number, y: number, dir: 1 | -1, size: number, form: string) => {
-      this.spawnKiBall(this.kiBalls, x, y, dir, size, form).setData('dmg', form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId));
+      this.spawnKiBall(this.kiBalls, x, y, dir, size, form).setData('dmg', form === 'magic' ? Math.round(size*14) : form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId));
       this.cfg.net?.send({ t: 'ball', x, y, dir, size, form });
     });
+    this.player.on('grab',()=>this.grab());
+    this.player.on('headbutt',()=>this.releaseGrab(18));
     this.player.on('melee', (rect: Phaser.Geom.Rectangle, dmg: number, dir: number, knockback = 260) => {
       for (const t of this.targets()) if (Phaser.Geom.Rectangle.Overlaps(rect, t.bounds())) t.hit(dmg, dir, knockback);
     });
@@ -224,7 +238,7 @@ export class GameScene extends Phaser.Scene {
     if (this.cfg.mode === 'single') {
       this.add
         .text(width - 12, height - 10,
-          '← → andar · Shift correr · Espaço pular · E soco · C carregar · Q ' + (this.cfg.character === 'naruto' ? 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda' : this.cfg.character === 'luffy' ? 'Bazooka/Gatling/Elástico · K Haki · G Gear Second' : 'ki (segure) · G SSJ · K Kaioken') + ' · H restaurar',
+          '← → andar · Shift correr · Espaço pular · M1 combo · C carregar · Q ' + (this.cfg.character === 'naruto' ? 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda' : this.cfg.character === 'luffy' ? 'Bazooka/Gatling/Sino · K Haki · G Gear Second' : this.cfg.character === 'frieren' ? 'magia · K cajado' : 'ki (segure) · G SSJ · K Kaioken') + ' · H restaurar',
           { fontFamily: 'monospace', fontSize: '12px', color: '#fff' })
         .setOrigin(1, 1)
         .setShadow(1, 1, '#000', 2)
@@ -250,11 +264,51 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private targets(): Target[] {
+  private grab() {
+    const {x,y,facing} = this.player;
+    const area = new Phaser.Geom.Rectangle(facing>0?x:x-85,y-92,85,83);
+    const target = this.targets().find(t=>t.hp>0 && Phaser.Geom.Rectangle.Overlaps(area,t.bounds()));
+    if(!target || this.ended || this.heldMs) return;
+    this.grabbed=target;
+    const tx=x+facing*44;
+    if(target instanceof Dummy){
+      target.sprite.disableBody(false,false);
+      target.sprite.setPosition(tx,y);
+    }else this.cfg.net?.send({t:'grab',x:tx,y});
+  }
+
+  private releaseGrab(damage=0) {
+    const t=this.grabbed;
+    this.grabbed=undefined;
+    if(!t)return;
+    const dir=this.player.facing;
+    if(t instanceof Dummy){
+      t.sprite.enableBody(true,t.sprite.x,t.sprite.y,true,true);
+      if(damage)t.hit(damage,dir,420);
+    }else this.cfg.net?.send({t:'release',damage,dir});
+  }
+
+  private freePlayer() {
+    if(!this.heldMs)return;
+    this.heldMs=0;
+    this.player.enableBody(true,this.player.x,this.player.y,true,true);
+    this.player.anims.resume();
+  }
+
+  private targets(): (Dummy|Remote)[] {
     return this.remote ? [this.remote] : this.dummies;
   }
 
   private onNet(m: NetMsg): void {
+    if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed){
+      this.heldMs=1300;
+      this.player.disableBody(false,false);
+      this.player.setPosition(m.x,m.y);
+      this.player.anims.pause();
+    }else if(m.t==='release' && this.heldMs){
+      this.freePlayer();
+      if(m.damage)this.damagePlayer(m.damage,m.dir,420);
+    }
     if (m.t === 's') this.remote?.apply(m);
     else if (m.t === 'hit') this.damagePlayer(m.dmg, m.dir, m.knockback);
     else if (m.t === 'ball') this.spawnKiBall(this.remoteBalls, m.x, m.y, m.dir as 1 | -1, m.size, m.form);
@@ -264,11 +318,13 @@ export class GameScene extends Phaser.Scene {
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
     if (this.ko || this.ended || this.invulnerable > 0) return;
+    this.controls.resetCombo(); this.releaseGrab(); this.freePlayer();
     if (this.player.takeHit(dmg, dir, knockback)) this.knockOut();
   }
 
   private endMatch(won: boolean): void {
     if (this.ended) return;
+    this.releaseGrab(); this.freePlayer();
     this.ended = true;
     this.game.events.emit('match-end', won);
   }
@@ -284,6 +340,7 @@ export class GameScene extends Phaser.Scene {
   private knockOut(): void {
     if (this.ko || this.ended) return;
     this.ko = true;
+    this.controls.resetCombo(); this.releaseGrab(); this.freePlayer();
     this.player.die();
     this.showHint('K.O.!');
     this.cameras.main.shake(250, 0.01);
@@ -302,10 +359,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnDummy(): void {
+    if(this.grabbed)return;
     if (this.dummies.length >= 3) this.dummies.shift()?.destroy();
     const x = Phaser.Math.Clamp(this.player.x + this.player.facing * 160, 60, this.scale.width - 60);
     this.dummies.push(new Dummy(this, x, this.player.y - 40, this.solids));
-    this.showHint('Boneco de treino! Bata com E, atire com Q');
+    this.showHint('Boneco de treino! Use ataque ou especial');
   }
 
   private buildTrainingGround(): void {
@@ -361,9 +419,10 @@ export class GameScene extends Phaser.Scene {
   override update(_time: number, delta: number): void {
     this.controls.update();
     this.invulnerable = Math.max(0, this.invulnerable - delta);
-    if (!this.ended || this.ko) this.player.update(delta);
+    if(this.heldMs>0){ if(delta>=this.heldMs)this.freePlayer(); else this.heldMs-=delta; }
+    if (!this.heldMs && (!this.ended || this.ko)) this.player.update(delta);
     if (this.ended && !this.ko) this.player.setVelocityX(0);
-    if (!this.ko && !this.ended && this.player instanceof Naruto) {
+    if (!this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
       for (const target of this.targets()) if (this.player.tryRasenganContact(target.bounds())) break;
     }
     const { width, height } = this.scale;
@@ -402,7 +461,7 @@ export class GameScene extends Phaser.Scene {
 
     this.hud.update(this.player.hp, this.player.energy, this.player.form, delta);
     if (this.remote && this.enemyHud) this.enemyHud.update(this.remote.hp, this.remote.energy, this.remote.form, delta);
-    this.formText.setText(this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId] : this.player.form === 'sage' ? 'MODO SÁBIO' : this.player.form === 'kyubi' ? '1 CAUDA' : this.player.form === 'haki' ? 'HAKI' : this.player.form === 'gear' ? 'GEAR SECOND' : '');
+    this.formText.setText(this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId] : this.player.form === 'staff' ? 'CAJADO' : this.player.form === 'sage' ? 'MODO SÁBIO' : this.player.form === 'kyubi' ? '1 CAUDA' : this.player.form === 'haki' ? 'HAKI' : this.player.form === 'gear' ? 'GEAR SECOND' : '');
     this.stockText.setText(this.cfg.mode === 'multi' ? `${remainingLives(this.deaths)} VIDAS × ${remainingLives(this.enemyDeaths)} VIDAS` : '');
     if (this.hintTime > 0) {
       this.hintTime -= delta;

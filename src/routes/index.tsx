@@ -7,10 +7,10 @@ import { TouchControls } from "@/components/game/TouchControls";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Anime Nexus — Goku, Naruto e Luffy" },
-      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto e Luffy: treino solo ou duelo online com um amigo." },
-      { property: "og:title", content: "Anime Nexus — Goku, Naruto e Luffy" },
-      { property: "og:description", content: "Treino solo ou duelo online entre Goku, Naruto e Luffy." },
+      { title: "Anime Nexus — Goku, Naruto, Luffy e Frieren" },
+      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy e Frieren: treino solo ou duelo online com um amigo." },
+      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy e Frieren" },
+      { property: "og:description", content: "Treino solo ou duelo online entre Goku, Naruto, Luffy e Frieren." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -69,28 +69,30 @@ function Menu({ onPick }: { onPick: (m: Mode) => void }) {
   );
 }
 
-const ROSTER: CharacterId[] = ["naruto", "goku", "luffy"];
-const NAMES: Record<CharacterId, string> = { naruto: "NARUTO", goku: "GOKU", luffy: "LUFFY" };
+const ROSTER: CharacterId[] = ["naruto", "goku", "luffy", "frieren"];
+const NAMES: Record<CharacterId, string> = { naruto: "NARUTO", goku: "GOKU", luffy: "LUFFY", frieren: "FRIEREN" };
 /** Posição (%) de cada retrato na arte da seleção. */
-const CARD_LEFT: Record<CharacterId, string> = { naruto: "left-[31.4%]", goku: "left-[44.5%]", luffy: "left-[57.2%]" };
+const CARD_LEFT: Record<CharacterId, string> = { naruto: "left-[31.4%]", goku: "left-[44.5%]", luffy: "left-[57.2%]", frieren: "left-[57.2%]" };
 
 export function CharacterPicker({ onPick, onBack, title }: { onPick: (c: CharacterId) => void; onBack?: () => void; title?: string }) {
   const [ch, setCh] = useState<CharacterId | null>(null);
   const step = (d: number) => setCh((c) => ROSTER[(ROSTER.indexOf(c ?? "goku") + d + ROSTER.length) % ROSTER.length] ?? "naruto");
   const hot = "absolute cursor-pointer";
-  const selectionImage = ch === "naruto" ? SCREEN_IMAGES.select_naruto_new : ch === "goku" ? SCREEN_IMAGES.select_goku_new : ch === "luffy" ? SCREEN_IMAGES.select_luffy : SCREEN_IMAGES.select_new;
+  const shifted = ch === "luffy" || ch === "frieren";
+  const selectionImage = ch === "frieren" ? SCREEN_IMAGES.select_frieren : ch === "naruto" ? SCREEN_IMAGES.select_naruto_new : ch === "goku" ? SCREEN_IMAGES.select_goku_new : ch === "luffy" ? SCREEN_IMAGES.select_luffy : SCREEN_IMAGES.select_new;
   return (
     <Stage>
       <img src={selectionImage} alt={ch ? `Seleção: ${NAMES[ch]} destacado` : "Seleção de personagem"} className="absolute inset-0 h-full w-full select-none" draggable={false} />
-      {ROSTER.map((c) => (
+      {(shifted ? ROSTER.slice(1) : ROSTER.slice(0,3)).map((c,i) => (
         <button
           key={c}
           aria-label={NAMES[c]}
           aria-pressed={ch === c}
-          className={`${hot} ${CARD_LEFT[c]} top-[37.5%] h-[22.5%] w-[11.8%] rounded-sm transition-shadow ${ch === c ? "select-glow" : ""}`}
+          className={`${hot} ${CARD_LEFT[ROSTER[i]!]} top-[37.5%] h-[22.5%] w-[11.8%] rounded-sm transition-shadow ${ch === c ? "select-glow" : ""}`}
           onClick={() => setCh(c)}
         />
       ))}
+      <button className="game-btn-sm absolute right-[2%] top-[3%]" onClick={() => setCh(shifted ? "naruto" : "frieren")}>{shifted ? "NARUTO" : "FRIEREN"}</button>
       <button aria-label="Anterior" className={`${hot} left-[27%] top-[44%] h-[10%] w-[4%]`} onClick={() => step(-1)} />
       <button aria-label="Próximo" className={`${hot} left-[69.5%] top-[44%] h-[10%] w-[4%]`} onClick={() => step(1)} />
       <button
@@ -195,9 +197,9 @@ function Game({ mode, ch, net, onExit }: { mode: Mode; ch: CharacterId; net?: Ne
   return (
     <div className="absolute inset-0">
       <div ref={ref} className="h-full w-full" />
-      <div className="absolute right-3 top-3 z-20 flex gap-2">
+      <div className={mode === "multi" ? "absolute bottom-3 left-1/2 z-20 -translate-x-1/2" : "absolute right-3 top-3 z-20 flex gap-2"}>
         {mode === "single" && (
-          <button className="game-btn-sm" onClick={() => gameRef.current?.events.emit("spawn-dummy")}>+ Dummy</button>
+          <button className="game-btn-sm" onKeyDown={e => { if (e.code === "Space") e.preventDefault(); }} onClick={e => { e.currentTarget.blur(); gameRef.current?.events.emit("spawn-dummy"); }}>+ Dummy</button>
         )}
         <button className="game-btn-sm" onClick={onExit}>Menu</button>
       </div>

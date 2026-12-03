@@ -64,6 +64,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   readonly character = 'goku' as const;
   facing: Facing = 1;
   private punching = false;
+  private follow = false;
   private dead = false;
   private stun = 0;
   get energy(): number {
@@ -178,7 +179,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         if (this.punching && anim.key.endsWith(':punch') && frame.index === PUNCH_HIT_FRAME + 1) {
           const reach = 95;
           const rect = new Phaser.Geom.Rectangle(this.facing === 1 ? this.x : this.x - reach, this.y - 90, reach, 60);
-          this.emit('melee', rect, attackDamage(PUNCH_DAMAGE, this.visualForm), this.facing);
+          this.emit('melee', rect, attackDamage(this.follow ? 9 : PUNCH_DAMAGE, this.visualForm), this.facing, this.follow ? 260 : 65);
         }
       },
     );
@@ -385,7 +386,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const pressedG = c.pressed('ssj');
     const pressedK = c.pressed('kaioken');
     const pressedH = c.pressed('restore');
-    const pressedE = c.pressed('punch');
+
 
     if (pressedH) this.power.restore(); // atalho de teste: vida e ki cheios
     if (!holdingC) this.chargeIntroDone = false; // soltou o C: próxima vez toca a intro de novo
@@ -408,7 +409,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
 
     // --- G / K: transformar (só no chão, sem estar atirando) ---
-    if (onGround && this.shotState === 'idle') {
+    if (onGround && !this.punching && this.shotState === 'idle') {
       if (pressedG) this.toggleForm('ssj');
       else if (pressedK) this.toggleForm('kaioken');
       if (this.locked) {
@@ -417,15 +418,16 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       }
     }
 
-    // --- E: soco ---
-    if (pressedE && !this.punching && this.shotState === 'idle') {
+    // --- M1: soco ---
+    if (!this.punching && this.shotState === 'idle' && c.pressed('punch')) {
       this.punching = true;
       this.setFlipX(this.facing === -1);
+      this.follow = c.nextHit(this.visualForm);
       this.anims.play(`${this.visualForm}:punch`);
     }
 
     // --- Q: começa a carregar o tiro ---
-    if (pressedQ && onGround && this.shotState === 'idle' && !holdingC) {
+    if (pressedQ && !this.punching && onGround && this.shotState === 'idle' && !holdingC) {
       if (this.power.ki >= KI_SHOT_COST) this.startShot();
       else this.denyShot();
     }
