@@ -172,6 +172,9 @@ export class GameScene extends Phaser.Scene {
       'frieren_run','frieren_air','frieren_cast','staff_walk','staff_run','staff_air','summon'];
     for(const key of newSheets) this.load.spritesheet(key,'/fighters-v2/'+key+'.webp',{frameWidth:256,frameHeight:300});
     this.load.image('hud_frieren','/fighters-v2/hud.webp');
+    for (const key of ['frieren_mana', 'staff_mana']) {
+      this.load.spritesheet(key, '/fighters-v2/' + key + '.webp', { frameWidth: 256, frameHeight: 512 });
+    }
     this.load.image('ki_ball_magic','/fighters-v2/magic.webp');
     for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
       if(newSheets.includes(tex) || ['luffy_gear_elastic','luffy_haki_gatling_a','luffy_haki_gatling_b'].includes(tex)) continue;

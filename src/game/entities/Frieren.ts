@@ -39,8 +39,8 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("staff:idle", "staff_walk", [0], 1, -1);
     make("frieren:cast", "frieren_cast", all, 18);
     make("staff:cast", "summon", [9, 8, 7, 6, 5, 6, 7, 9], 18);
-    make("frieren:charge", "frieren_cast", [2, 3, 4, 3], 8, -1);
-    make("staff:charge", "summon", [5, 6], 5, -1);
+    make("frieren:charge", "frieren_mana", all, 8, -1);
+    make("staff:charge", "staff_mana", all, 8, -1);
     make("frieren:summon", "summon", [...all, 8, 9], 10);
     make("frieren:revert", "summon", [9, 8, ...all.slice().reverse()], 13);
   }
@@ -57,6 +57,12 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
       .setOrigin(0.5, 280 / 300)
       .setCollideWorldBounds(true);
     (this.body as Phaser.Physics.Arcade.Body).setSize(55, 180, false).setOffset(100.5, 100);
+    // The taller mana frames leave room for the aura above the same body.
+    this.on(Phaser.Animations.Events.ANIMATION_START, () => {
+      const feet = this.frame.height === 512 ? 460 : 280;
+      this.setOrigin(0.5, feet / this.frame.height);
+      (this.body as Phaser.Physics.Arcade.Body).setOffset(100.5, feet - 180);
+    });
     this.power.restore();
     this.on("animationupdate", (_: unknown, f: Phaser.Animations.AnimationFrame) => {
       if (f.index !== 5) return;
