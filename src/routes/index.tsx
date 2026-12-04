@@ -196,8 +196,13 @@ function Game({ mode, ch, net, onExit }: { mode: Mode; ch: CharacterId; net?: Ne
   }, []);
   return (
     <div className="absolute inset-0">
-      <div ref={ref} className="h-full w-full" />
-      <div className={mode === "multi" ? "absolute bottom-3 left-1/2 z-20 -translate-x-1/2" : "absolute right-3 top-3 z-20 flex gap-2"}>
+      {/* O canvas ocupa só a área segura: o HUD do Phaser não fica sob o entalhe/câmera.
+          A largura do jogo continua vindo de gameWidthFor (960–1260 × 540). */}
+      <div ref={ref} className="safe-area-box" />
+      <div
+        style={mode === "multi" ? { bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" } : { top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)", right: "calc(env(safe-area-inset-right, 0px) + 0.75rem)" }}
+        className={mode === "multi" ? "absolute left-1/2 z-20 -translate-x-1/2" : "absolute z-20 flex gap-2"}
+      >
         {mode === "single" && (
           <button className="game-btn-sm" onKeyDown={e => { if (e.code === "Space") e.preventDefault(); }} onClick={e => { e.currentTarget.blur(); gameRef.current?.events.emit("spawn-dummy"); }}>+ Dummy</button>
         )}
