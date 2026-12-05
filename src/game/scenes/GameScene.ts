@@ -173,7 +173,7 @@ export class GameScene extends Phaser.Scene {
     for(const key of newSheets) this.load.spritesheet(key,'/fighters-v2/'+key+'.webp',{frameWidth:256,frameHeight:300});
     this.load.image('hud_frieren','/fighters-v2/hud.webp');
     // frieren_mana.png: rebuilt from the new art with boots centred like frieren_idle (x≈142) and feet at y=460.
-    for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['staff_mana', 'staff_mana.webp']]) {
+    for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['frieren_hold', 'frieren_hold.webp'], ['staff_mana', 'staff_mana.webp']] as const) {
       this.load.spritesheet(key, '/fighters-v2/' + file, { frameWidth: 256, frameHeight: 512 });
     }
     this.load.image('ki_ball_magic','/fighters-v2/magic.webp');

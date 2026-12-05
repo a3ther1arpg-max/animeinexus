@@ -9,6 +9,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
   form: "staff" | "normal" = "normal";
   facing: -1 | 1 = 1;
   private action = "";
+  private chargingBase = false;
   private stun = 0;
   private follow = false;
   get hp() {
@@ -39,7 +40,9 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("staff:idle", "staff_walk", [0], 1, -1);
     make("frieren:cast", "frieren_cast", all, 18);
     make("staff:cast", "summon", [9, 8, 7, 6, 5, 6, 7, 9], 18);
-    make("frieren:charge", "frieren_mana", all, 8, -1);
+    make("frieren:charge-start", "frieren_mana", [0, 1, 2, 3, 4], 12);
+    make("frieren:charge", "frieren_hold", [5, 6, 7, 8, 0, 1, 2, 3, 4], 10, -1);
+    make("frieren:charge-end", "frieren_mana", [5, 6, 7], 12);
     make("staff:charge", "staff_mana", all, 8, -1);
     make("frieren:summon", "summon", [...all, 8, 9], 10);
     make("frieren:revert", "summon", [9, 8, ...all.slice().reverse()], 13);
@@ -112,6 +115,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     return this.power.damage(dmg);
   }
   die() {
+    this.chargingBase = false;
     this.power.hp = 0;
     this.action = "";
     this.setVelocityX(0);
@@ -133,6 +137,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     const ground = b.blocked.down || b.touching.down;
     if (c.pressed("restore")) this.power.restore();
     if (this.stun > 0) {
+      this.chargingBase = false;
       this.stun -= delta;
       return;
     }
@@ -142,6 +147,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     if (dir) this.facing = dir < 0 ? -1 : 1;
     this.setFlipX(this.facing < 0);
     if (ground && c.pressed("kaioken")) {
+      this.chargingBase = false;
       this.action = "transform";
       this.setVelocityX(0).play(this.form === "staff" ? "frieren:revert" : "frieren:summon");
       return;
@@ -157,14 +163,28 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
       }
     }
     if (this.action) {
+      this.chargingBase = false;
       this.setVelocityX(0).play(p + ":cast");
       return;
     }
     if (ground && c.down("charge")) {
       this.power.charge(delta);
-      this.setVelocityX(0).play(p + ":charge", true);
+      this.setVelocityX(0);
+      if (p === "staff") this.play("staff:charge", true);
+      else if (!this.chargingBase) {
+        this.chargingBase = true;
+        this.play("frieren:charge-start");
+      } else if (!this.anims.isPlaying) this.play("frieren:charge");
       return;
     }
+    if (this.chargingBase) {
+      this.chargingBase = false;
+      const early = this.anims.currentAnim?.key === "frieren:charge-start";
+      const startFrame = early ? Math.max(0, 3 - (this.anims.currentFrame?.index ?? 1)) : 0;
+      this.play({ key: "frieren:charge-end", startFrame });
+    }
+    if (ground && !dir && !c.down("jump") && this.anims.isPlaying &&
+        this.anims.currentAnim?.key === "frieren:charge-end") return;
     this.setVelocityX(dir * (c.down("run") ? 320 : 160));
     if (ground && c.down("jump")) this.setVelocityY(-660);
     const key =
