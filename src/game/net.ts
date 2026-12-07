@@ -19,20 +19,22 @@ export type NetMsg =
 export interface NetLink {
   isHost: boolean;
   remoteCharacter: CharacterId;
+  /** Mapa da partida: o que o anfitrião escolheu (quem entra recebe no aperto de mão). */
+  map?: string | undefined;
   send(msg: NetMsg): void;
   onMessage(cb: (msg: NetMsg) => void): () => void;
   onClose(cb: () => void): () => void;
   close(): void;
 }
 
-type Wire = { from: string; msg: NetMsg | { t: 'hello'; ch: CharacterId; host: boolean } | { t: 'ack'; to: string; ch: CharacterId; host: boolean } | { t: 'bye' } };
+type Wire = { from: string; msg: NetMsg | { t: 'hello'; ch: CharacterId; host: boolean; map?: string | undefined } | { t: 'ack'; to: string; ch: CharacterId; host: boolean; map?: string | undefined } | { t: 'bye' } };
 
 export function makeRoomCode(): string {
   return Math.random().toString(36).slice(2, 7).toUpperCase();
 }
 
 /** Conecta pela nuvem (websocket) — funciona em qualquer rede, sem WebRTC. */
-function connect(code: string, isHost: boolean, ch: CharacterId): { link: Promise<NetLink>; cancel: () => void } {
+function connect(code: string, isHost: boolean, ch: CharacterId, map?: string): { link: Promise<NetLink>; cancel: () => void } {
   const me = Math.random().toString(36).slice(2);
   const channel = supabase.channel('aetheria-room-' + code.trim().toUpperCase(), {
     config: { broadcast: { self: false, ack: false } },
@@ -68,13 +70,14 @@ function connect(code: string, isHost: boolean, ch: CharacterId): { link: Promis
   };
   const link = new Promise<NetLink>((resolve, reject) => {
     rejectPending = reject;
-    const finish = (remoteCharacter: CharacterId) => {
+    const finish = (remoteCharacter: CharacterId, remoteMap?: string) => {
       if (resolved || closed) return;
       resolved = true;
       clearTimers(); // A successful join must never retain its room-search timeout.
       resolve({
         isHost,
         remoteCharacter,
+        map: isHost ? map : remoteMap,
         send: (m) => { if (!closed) raw(m); },
         onMessage: (cb) => {
           listeners.add(cb);
@@ -95,13 +98,13 @@ function connect(code: string, isHost: boolean, ch: CharacterId): { link: Promis
         if (!('host' in w.msg) || w.msg.host === isHost) return;
         peer = w.from;
         // Keep acknowledging retries after local resolution; never echo hello endlessly.
-        raw({ t: 'ack', to: w.from, ch, host: isHost });
+        raw({ t: 'ack', to: w.from, ch, host: isHost, map });
         return;
       }
       if (w.msg.t === 'ack') {
         if (w.msg.to !== me || w.msg.host === isHost) return;
         peer = w.from;
-        finish(w.msg.ch);
+        finish(w.msg.ch, w.msg.map);
         return;
       }
       if (!resolved || w.from !== peer) return;
@@ -119,8 +122,8 @@ function connect(code: string, isHost: boolean, ch: CharacterId): { link: Promis
       if (closed) return;
       if (status === 'SUBSCRIBED' && !resolved) {
         clearInterval(helloTimer);
-        raw({ t: 'hello', ch, host: isHost });
-        helloTimer = setInterval(() => raw({ t: 'hello', ch, host: isHost }), 500);
+        raw({ t: 'hello', ch, host: isHost, map });
+        helloTimer = setInterval(() => raw({ t: 'hello', ch, host: isHost, map }), 500);
       } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !resolved) {
         reject(new Error('Falha de conexão'));
         dispose();
@@ -137,8 +140,8 @@ function connect(code: string, isHost: boolean, ch: CharacterId): { link: Promis
 }
 
 /** Cria a sala e espera o outro jogador entrar. */
-export async function hostRoom(code: string, ch: CharacterId): Promise<{ link: Promise<NetLink>; cancel: () => void }> {
-  return connect(code, true, ch);
+export async function hostRoom(code: string, ch: CharacterId, map?: string): Promise<{ link: Promise<NetLink>; cancel: () => void }> {
+  return connect(code, true, ch, map);
 }
 
 export function joinRoom(code: string, ch: CharacterId): { link: Promise<NetLink>; cancel: () => void } {

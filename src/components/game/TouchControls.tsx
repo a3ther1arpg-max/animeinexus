@@ -8,11 +8,13 @@ function Btn({
   action,
   label,
   className,
+  imgClassName = "",
 }: {
   img: string;
   action: Action;
   label: string;
   className: string;
+  imgClassName?: string;
 }) {
   const set = (v: boolean) => (e: React.PointerEvent) => {
     e.preventDefault();
@@ -31,7 +33,12 @@ function Btn({
       onPointerCancel={set(false)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <img src={img} alt="" draggable={false} className="h-full w-full object-contain" />
+      <img
+        src={img}
+        alt=""
+        draggable={false}
+        className={`h-full w-full object-contain ${imgClassName}`}
+      />
     </button>
   );
 }
@@ -74,6 +81,14 @@ export function TouchControls({ character }: { character: CharacterId }) {
       <div style={SAFE_LEFT} className="absolute flex items-end gap-[2vmin]">
         <Btn img={SCREEN_IMAGES.touch_left} action="left" label="Esquerda" className={size} />
         <Btn img={SCREEN_IMAGES.touch_right} action="right" label="Direita" className={size} />
+        {/* Descer de plataformas flutuantes (S no teclado). */}
+        <Btn
+          img={SCREEN_IMAGES.touch_right}
+          action="drop"
+          label="Descer"
+          className={size}
+          imgClassName="rotate-90"
+        />
       </div>
       <div style={SAFE_RIGHT} className="absolute grid grid-cols-4 items-end gap-[1.5vmin]">
         <Btn

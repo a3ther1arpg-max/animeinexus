@@ -14,6 +14,8 @@ const KEYMAP: Record<Action, string[]> = {
   ssj: ["G"],
   kaioken: ["K"],
   restore: ["H"],
+  // S / seta para baixo: desce de plataformas flutuantes.
+  drop: ["S", "DOWN"],
 };
 
 /** Teclado + toque juntos; `pressed` = apertou neste frame. */

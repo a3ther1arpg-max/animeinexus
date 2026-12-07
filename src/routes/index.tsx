@@ -4,6 +4,8 @@ import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import type { CharacterId, NetLink } from "@/game/net";
 import { TouchControls } from "@/components/game/TouchControls";
 import { NAMES, PAGES, nextPagePick, pageFor, stepRoster } from "@/game/selection";
+import { MapPicker } from "@/components/game/MapPicker";
+import { TRAINING_GROUND } from "@/game/maps";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -23,8 +25,9 @@ type Mode = "single" | "multi";
 type Screen =
   | { s: "menu" }
   | { s: "select"; mode: Mode }
+  | { s: "maps"; ch: CharacterId }
   | { s: "lobby"; ch: CharacterId }
-  | { s: "game"; mode: Mode; ch: CharacterId; net?: NetLink };
+  | { s: "game"; mode: Mode; ch: CharacterId; net?: NetLink; map?: string };
 
 function Index() {
   const [screen, setScreen] = useState<Screen>({ s: "menu" });
@@ -34,14 +37,21 @@ function Index() {
       {screen.s === "select" && (
         <Select
           onBack={() => setScreen({ s: "menu" })}
-          onPick={(ch) => setScreen(screen.mode === "multi" ? { s: "lobby", ch } : { s: "game", mode: "single", ch })}
+          onPick={(ch) => setScreen(screen.mode === "multi" ? { s: "lobby", ch } : { s: "maps", ch })}
+        />
+      )}
+      {screen.s === "maps" && (
+        <MapPicker
+          training
+          onBack={() => setScreen({ s: "select", mode: "single" })}
+          onPick={(map) => setScreen({ s: "game", mode: "single", ch: screen.ch, ...(map === TRAINING_GROUND ? {} : { map }) })}
         />
       )}
       {screen.s === "lobby" && (
-        <Lobby ch={screen.ch} onBack={() => setScreen({ s: "menu" })} onReady={(net) => setScreen({ s: "game", mode: "multi", ch: screen.ch, net })} />
+        <Lobby ch={screen.ch} onBack={() => setScreen({ s: "menu" })} onReady={(net) => setScreen({ s: "game", mode: "multi", ch: screen.ch, net, ...(net.map ? { map: net.map } : {}) })} />
       )}
       {screen.s === "game" && (
-        <Game mode={screen.mode} ch={screen.ch} net={screen.net} onExit={() => { screen.net?.close(); setScreen({ s: "menu" }); }} />
+        <Game mode={screen.mode} ch={screen.ch} net={screen.net} map={screen.map} onExit={() => { screen.net?.close(); setScreen({ s: "menu" }); }} />
       )}
     </main>
   );
@@ -116,11 +126,13 @@ function Lobby({ ch, onReady, onBack }: { ch: CharacterId; onReady: (n: NetLink)
   const [code, setCode] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Quem cria a sala escolhe o mapa; quem entra joga no mapa do anfitrião. */
+  const [pickingMap, setPickingMap] = useState(false);
   const cancelRef = useRef<() => void>(() => {});
   const attemptRef = useRef(0);
   useEffect(() => () => { attemptRef.current++; cancelRef.current(); }, []);
 
-  const connect = async (hosting: boolean) => {
+  const connect = async (hosting: boolean, map?: string) => {
     if (busy || (!hosting && !code.trim())) return;
     const attempt = ++attemptRef.current;
     cancelRef.current();
@@ -130,7 +142,7 @@ function Lobby({ ch, onReady, onBack }: { ch: CharacterId; onReady: (n: NetLink)
       if (attempt !== attemptRef.current) return;
       const c = hosting ? net.makeRoomCode() : code;
       setStatus(hosting ? `Sala ${c} criada. Passe o código para seu amigo. Esperando...` : "Entrando...");
-      const { link, cancel } = hosting ? await net.hostRoom(c, ch) : net.joinRoom(c, ch);
+      const { link, cancel } = hosting ? await net.hostRoom(c, ch, map) : net.joinRoom(c, ch);
       cancelRef.current = cancel;
       const l = await link;
       if (attempt !== attemptRef.current) { l.close(); return; }
@@ -142,12 +154,21 @@ function Lobby({ ch, onReady, onBack }: { ch: CharacterId; onReady: (n: NetLink)
       if (attempt === attemptRef.current) setBusy(false);
     }
   };
+  if (pickingMap) {
+    return (
+      <MapPicker
+        note="vale para os dois jogadores"
+        onBack={() => setPickingMap(false)}
+        onPick={(map) => { setPickingMap(false); void connect(true, map); }}
+      />
+    );
+  }
   return (
     <Stage>
       <img src={SCREEN_IMAGES.arena} alt="" className="absolute inset-0 h-full w-full object-cover brightness-50" />
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-4 text-center">
         <h2 className="font-game text-[4vmin] text-game-gold">MULTIPLAYER</h2>
-        <button className="game-btn" disabled={busy} onClick={() => void connect(true)}>CRIAR SALA</button>
+        <button className="game-btn" disabled={busy} onClick={() => setPickingMap(true)}>CRIAR SALA</button>
         <div className="flex gap-2">
           <input
             value={code}
@@ -170,7 +191,7 @@ type GameHandle = {
   events: { emit: (e: string, ...args: unknown[]) => void; on: (e: string, f: (...args: never[]) => void) => void };
 };
 
-function Game({ mode, ch, net, onExit }: { mode: Mode; ch: CharacterId; net?: NetLink | undefined; onExit: () => void }) {
+function Game({ mode, ch, net, map, onExit }: { mode: Mode; ch: CharacterId; net?: NetLink | undefined; map?: string | undefined; onExit: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const gameRef = useRef<GameHandle | null>(null);
   const [current, setCurrent] = useState(ch);
@@ -181,7 +202,7 @@ function Game({ mode, ch, net, onExit }: { mode: Mode; ch: CharacterId; net?: Ne
     let cancelled = false;
     import("../game/startGame").then(({ startGame }) => {
       if (cancelled || !ref.current) return;
-      game = startGame(ref.current, net ? { mode, character: ch, net } : { mode, character: ch }) as unknown as GameHandle;
+      game = startGame(ref.current, { mode, character: ch, ...(net ? { net } : {}), ...(map ? { map } : {}) }) as unknown as GameHandle;
       game.events.on("match-end", (won: boolean) => setEnd({ won, stage: "result" }));
       game.events.on("round-ready", (picked: CharacterId) => { setCurrent(picked); setEnd(null); });
       gameRef.current = game;

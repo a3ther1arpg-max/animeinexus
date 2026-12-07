@@ -16,11 +16,14 @@ import { Controls } from '../input';
 import { Hud } from '../ui/Hud';
 import type { CharacterId, NetLink, NetMsg } from '../net';
 import { spriteSizeCorrection, worldBoundsCollision } from '../spriteGeometry';
+import { ARENA_H, ARENA_W, DEFAULT_GRAVITY, findMap, mapImage, resolveMap, spawnPoints, type MapDef } from '../maps';
 
 export interface GameConfig {
   mode: 'single' | 'multi';
   character: CharacterId;
   net?: NetLink;
+  /** Id do mapa (src/game/maps.ts). Online vale o do anfitrião; no treino, vazio = campo de treino. */
+  map?: string;
 }
 
 type Fighter = Player | Naruto | Luffy | Frieren | Jotaro;
@@ -163,6 +166,10 @@ export class GameScene extends Phaser.Scene {
   private remoteBalls!: Phaser.Physics.Arcade.Group;
   private solids: Phaser.GameObjects.GameObject[] = [];
   private dummies: Dummy[] = [];
+  /** Mapa da partida (undefined = campo de treino original). */
+  private map: MapDef | undefined;
+  /** S: até quando o lutador atravessa plataformas flutuantes para descer. */
+  private dropUntil = 0;
   private remote: Remote | undefined;
   private hud!: Hud;
   private enemyHud?: Hud;
@@ -233,7 +240,8 @@ export class GameScene extends Phaser.Scene {
     }
     this.load.image('hud_naruto', SCREEN_IMAGES.hud_naruto);
     this.load.image('hud_goku', SCREEN_IMAGES.hud_goku);
-    this.load.image('arena', SCREEN_IMAGES.arena);
+    const map = this.cfg.mode === 'multi' ? resolveMap(this.cfg.map) : findMap(this.cfg.map);
+    if (map) this.load.image('map_' + map.id, mapImage(map.id));
     this.load.image('training', SCREEN_IMAGES.training);
     this.load.image('hud_luffy', SCREEN_IMAGES.hud_luffy);
     this.load.image('ki_ball_rasenshuriken', FIGHTER_STRIPS['rasenshuriken'] ?? '');
@@ -249,20 +257,23 @@ export class GameScene extends Phaser.Scene {
     Jotaro.createAnimations(this);
     this.makeDummyTexture();
 
-    this.ox = this.cfg.mode === 'multi' ? (width - 960) / 2 : 0;
-    if (this.cfg.mode === 'multi') {
-      // Coordenadas da arena continuam 0..960 nos dois aparelhos; a câmera centraliza.
+    this.map = this.cfg.mode === 'multi' ? resolveMap(this.cfg.map) : findMap(this.cfg.map);
+    this.ox = this.map ? (width - ARENA_W) / 2 : 0;
+    this.physics.world.gravity.y = this.map?.gravity ?? DEFAULT_GRAVITY;
+    if (this.map) {
+      // Coordenadas do mapa continuam 0..960 em qualquer aparelho; a câmera centraliza.
       this.cameras.main.setScroll(-this.ox, 0);
       this.physics.world.setBounds(-this.ox, 0, width, height);
-    }
-    if (this.cfg.mode === 'multi') this.buildArena();
-    else this.buildTrainingGround();
+      this.buildMap(this.map);
+    } else this.buildTrainingGround();
 
     const C = this.cfg.character === 'jotaro' ? Jotaro : this.cfg.character === 'frieren' ? Frieren : this.cfg.character === 'naruto' ? Naruto : this.cfg.character === 'luffy' ? Luffy : Player;
     this.player = new C(this, this.spawn.x, this.spawn.y, this.controls);
     this.player.setDepth(5);
-    for (const s of this.solids) this.physics.add.collider(this.player, s);
-    this.physics.world.setBoundsCollision(...worldBoundsCollision(this.cfg.mode));
+    // Plataformas flutuantes deixam de segurar o lutador enquanto ele desce com S.
+    const holds = (_p: unknown, s: unknown) => !((s as Phaser.GameObjects.GameObject).getData('oneWay') && this.time.now < this.dropUntil);
+    for (const s of this.solids) this.physics.add.collider(this.player, s, undefined, holds);
+    this.physics.world.setBoundsCollision(...worldBoundsCollision(this.cfg.mode, this.map));
 
     this.kiBalls = this.physics.add.group({ allowGravity: false });
     this.remoteBalls = this.physics.add.group({ allowGravity: false });
@@ -310,7 +321,9 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.game.events.off('rematch-pick', pick));
     const net = this.cfg.net;
     if (net) {
-      this.remote = new Remote(this, net, net.isHost ? 710 : 250, 260);
+      const [hostSpawn, guestSpawn] = spawnPoints(this.map ?? resolveMap(undefined));
+      const other = net.isHost ? guestSpawn : hostSpawn;
+      this.remote = new Remote(this, net, other.x, other.y);
       this.enemyHud = new Hud(this, net.remoteCharacter, width - 348, 6, 340);
       this.offNet = net.onMessage((m) => this.onNet(m));
       const offClose = net.onClose(() => this.showHint('O outro jogador saiu da sala'));
@@ -461,7 +474,9 @@ export class GameScene extends Phaser.Scene {
   private spawnDummy(): void {
     if(this.grabbed)return;
     if (this.dummies.length >= 3) this.dummies.shift()?.destroy();
-    const x = Phaser.Math.Clamp(this.player.x + this.player.facing * 160, 60, this.scale.width - 60);
+    const x = this.map
+      ? Phaser.Math.Clamp(this.player.x + this.player.facing * 160, 40, ARENA_W - 40)
+      : Phaser.Math.Clamp(this.player.x + this.player.facing * 160, 60, this.scale.width - 60);
     this.dummies.push(new Dummy(this, x, this.player.y - 40, this.solids));
     this.showHint('Boneco de treino! Use ataque ou especial');
   }
@@ -479,27 +494,44 @@ export class GameScene extends Phaser.Scene {
 
   }
 
-  /** Arena flutuante (só multiplayer): plataforma principal + 3 flutuantes atravessáveis por baixo. */
-  private buildArena(): void {
-    // Laterais extras (telas 19.5:9–21:9): cópia esticada e escurecida atrás da arena exata.
-    if (this.ox > 0) this.add.image(-this.ox, 0, 'arena').setOrigin(0).setDisplaySize(960 + this.ox * 2, 540).setDepth(-11).setTint(0x8a8a9a);
-    this.add.image(0, 0, 'arena').setOrigin(0).setDisplaySize(960, 540).setDepth(-10);
-    const plat = (x0: number, x1: number, y: number, oneWay: boolean) => {
-      const r = this.add.rectangle((x0 + x1) / 2, y + 10, x1 - x0, 20, 0, 0);
+  /** Mapa escolhido: arte esticada em 960x540 + superfícies medidas (src/game/maps.ts). */
+  private buildMap(map: MapDef): void {
+    const key = 'map_' + map.id;
+    // Laterais extras (telas 19.5:9–21:9): cópia esticada e escurecida atrás do mapa exato.
+    if (this.ox > 0) this.add.image(-this.ox, 0, key).setOrigin(0).setDisplaySize(ARENA_W + this.ox * 2, ARENA_H).setDepth(-11).setTint(0x8a8a9a);
+    this.add.image(0, 0, key).setOrigin(0).setDisplaySize(ARENA_W, ARENA_H).setDepth(-10);
+    for (const l of map.ledges) {
+      // floor: laje grossa (quedas rápidas não atravessam); block: até o fim da tela; platform: só por cima.
+      const h = l.kind === 'block' ? ARENA_H + 60 - l.y : l.kind === 'floor' ? 40 : 20;
+      const r = this.add.rectangle((l.x0 + l.x1) / 2, l.y + h / 2, l.x1 - l.x0, h, 0, 0);
       this.physics.add.existing(r, true);
-      const b = r.body as Phaser.Physics.Arcade.StaticBody;
-      if (oneWay) {
+      if (l.kind === 'platform') {
+        const b = r.body as Phaser.Physics.Arcade.StaticBody;
         b.checkCollision.down = false;
         b.checkCollision.left = false;
         b.checkCollision.right = false;
+        r.setData('oneWay', true);
       }
       this.solids.push(r);
-    };
-    plat(70, 892, 278, false);
-    plat(182, 362, 186, true);
-    plat(382, 574, 112, true);
-    plat(596, 778, 186, true);
-    this.spawn = this.cfg.net?.isHost === false ? { x: 710, y: 270 } : { x: 250, y: 270 };
+    }
+    const [host, guest] = spawnPoints(map);
+    this.spawn = this.cfg.net?.isHost === false ? guest : host;
+  }
+
+  /** S: em cima de plataforma flutuante, solta o lutador para baixo (a queda usa a animação de cair). */
+  private tryDrop(): void {
+    if (!this.map || !this.controls.down('drop')) return;
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    if (!body.blocked.down && !body.touching.down) return;
+    const feet = body.bottom;
+    const onPlatform = this.solids.some((s) => {
+      if (!s.getData('oneWay')) return false;
+      const b = s.body as Phaser.Physics.Arcade.StaticBody;
+      return Math.abs(b.top - feet) <= 6 && body.right > b.left && body.left < b.right;
+    });
+    if (!onPlatform) return;
+    this.dropUntil = this.time.now + 260;
+    body.setVelocityY(Math.max(body.velocity.y, 120));
   }
 
   private makeDummyTexture(): void {
@@ -523,6 +555,7 @@ export class GameScene extends Phaser.Scene {
     if (this.playerFrozen.tick(delta)) this.resumePlayer();
     const frozen = this.playerFrozen.active;
     if (frozen && !this.player.tintFill) this.player.setTint(FROZEN_TINT);
+    if (!frozen && !this.heldMs && !this.ko && !this.ended) this.tryDrop();
     if (!frozen && !this.heldMs && (!this.ended || this.ko)) this.player.update(delta);
     if (this.ended && !this.ko) this.player.setVelocityX(0);
     if (!frozen && !this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
@@ -533,6 +566,8 @@ export class GameScene extends Phaser.Scene {
     // caiu da arena
     // void do multiplayer: caiu da plataforma, morre
     if (this.player.y > height + 120 && !this.ko && !this.ended) this.knockOut();
+    // Boneco que caiu do mapa volta ao ponto de nascimento.
+    for (const d of this.dummies) if (d.sprite.y > height + 200) { d.sprite.setPosition(this.spawn.x, this.spawn.y - 60).setVelocity(0, 0); d.hp = 100; }
 
     for (const ball of [...this.kiBalls.getChildren(), ...this.remoteBalls.getChildren()] as Phaser.Physics.Arcade.Sprite[]) {
       if (ball.x < -this.ox - 150 || ball.x > width - this.ox + 150) ball.destroy();
