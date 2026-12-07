@@ -3,12 +3,19 @@ import type { CharacterId } from '../net';
 
 /** Interior das barras no painel original (px): [topo esq, topo dir, base esq, base dir], y topo/base. */
 type Bar = { y0: number; y1: number; tl: number; tr: number; bl: number; br: number };
-const GEOMETRY: Record<CharacterId, { hp: Bar; en: Bar; panelW?: number; top?: number }> = {
+type Geometry = { hp: Bar; en: Bar; panelW?: number; top?: number; fitTexture?: boolean };
+const GEOMETRY: Record<CharacterId, Geometry> = {
   // Medido na arte hud_luffy (1920x639, área transparente acima de y=142).
   frieren: {
     panelW: 2172, top: 150,
     hp: { y0: 324, y1: 372, tl: 424, tr: 2064, bl: 392, br: 2016 },
     en: { y0: 416, y1: 462, tl: 378, tr: 1966, bl: 346, br: 1920 },
+  },
+  // Medido na arte jotaro/hud.webp (2170x725). fitTexture reescala se a imagem mudar de largura.
+  jotaro: {
+    panelW: 2170, top: 150, fitTexture: true,
+    hp: { y0: 325, y1: 374, tl: 433, tr: 2066, bl: 401, br: 2019 },
+    en: { y0: 418, y1: 469, tl: 396, tr: 1968, bl: 365, br: 1926 },
   },
   luffy: {
     panelW: 1920,
@@ -26,6 +33,24 @@ const GEOMETRY: Record<CharacterId, { hp: Bar; en: Bar; panelW?: number; top?: n
   },
 };
 const PANEL_W = 2010;
+/** Nome e cor da barra de energia de cada personagem (o resto usa azul). */
+const ENERGY: Partial<Record<CharacterId, { label: string; color: number }>> = {
+  frieren: { label: 'MANA', color: 0x2f8cff },
+  naruto: { label: 'CHAKRA', color: 0x2f8cff },
+  luffy: { label: 'ENERGIA', color: 0x2f8cff },
+  jotaro: { label: 'STAND', color: 0x8a5cff },
+};
+
+/** Ajusta as medidas à largura real da textura (para artes entregues em outro tamanho). */
+function fitGeometry(scene: Phaser.Scene, ch: CharacterId, geo: Geometry): Geometry {
+  const key = `hud_${ch}`;
+  if (!geo.fitTexture || !geo.panelW || !scene.textures.exists(key)) return geo;
+  const w = scene.textures.get(key).getSourceImage().width;
+  if (!w || w === geo.panelW) return geo;
+  const k = w / geo.panelW;
+  const bar = (b: Bar): Bar => ({ y0: b.y0 * k, y1: b.y1 * k, tl: b.tl * k, tr: b.tr * k, bl: b.bl * k, br: b.br * k });
+  return { ...geo, panelW: w, top: (geo.top ?? 0) * k, hp: bar(geo.hp), en: bar(geo.en) };
+}
 
 /** Painel de vida + ki/chakra desenhado em cima da arte enviada. */
 export class Hud {
@@ -33,10 +58,11 @@ export class Hud {
   private s: number;
   private hpText: Phaser.GameObjects.Text;
   private enText: Phaser.GameObjects.Text;
+  private geo: Geometry;
   flash = 0;
 
   constructor(scene: Phaser.Scene, private ch: CharacterId, private x: number, private y: number, width: number) {
-    const geo = GEOMETRY[ch];
+    const geo = (this.geo = fitGeometry(scene, ch, GEOMETRY[ch]));
     this.s = width / (geo.panelW ?? PANEL_W);
     this.y = y - (geo.top ?? 0) * this.s;
     y = this.y;
@@ -73,19 +99,19 @@ export class Hud {
   }
 
   update(hp: number, energy: number, form: string, delta: number): void {
-    const geo = GEOMETRY[this.ch];
+    const geo = this.geo;
     this.g.clear();
     this.fill(geo.hp, 1, 0x10151a);
     this.fill(geo.en, 1, 0x10151a);
     const hpColor = 0x34d84a; // vida sempre verde
     this.fill(geo.hp, hp / 100, hpColor);
-    let enColor = 0x2f8cff; // chakra e ki sempre azuis
+    let enColor = ENERGY[this.ch]?.color ?? 0x2f8cff; // ki/chakra/mana azuis; Stand roxo
     if (this.flash > 0) {
       this.flash -= delta;
       enColor = 0xff4444;
     }
     this.fill(geo.en, energy / 100, enColor);
     this.hpText.setText(`VIDA ${Math.ceil(hp)}`);
-    this.enText.setText(`${this.ch === 'frieren' ? 'MANA' : this.ch === 'naruto' ? 'CHAKRA' : this.ch === 'luffy' ? 'ENERGIA' : 'KI'} ${Math.floor(energy)}%`);
+    this.enText.setText(`${ENERGY[this.ch]?.label ?? 'KI'} ${Math.floor(energy)}%`);
   }
 }

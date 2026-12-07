@@ -1,6 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 
-export type CharacterId = 'goku' | 'naruto' | 'luffy' | 'frieren';
+export type CharacterId = 'goku' | 'naruto' | 'luffy' | 'frieren' | 'jotaro';
 
 /** Mensagens trocadas entre os dois jogadores. */
 export type NetMsg =
@@ -12,7 +12,9 @@ export type NetMsg =
   | { t: 'ball'; x: number; y: number; dir: number; size: number; form: string }
   | { t: 'death'; deaths: number }
   | { t: 'rematch' }
-  | { t: 'pick'; ch: CharacterId };
+  | { t: 'pick'; ch: CharacterId }
+  /** Star Platinum: The World — quem recebe para o próprio lutador e os próprios projéteis por `ms`. */
+  | { t: 'freeze'; ms: number };
 
 export interface NetLink {
   isHost: boolean;

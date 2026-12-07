@@ -29,10 +29,12 @@ export const FRIEREN_STRIPS = [
   "sleepy/mana",
   "awake/m1a",
   "awake/m1b",
+  "awake/wake",
   "staff/m1a",
   "staff/m1b",
   "staff/cast",
   "staff/hold",
+  "staff/mana",
 ] as const;
 export const frierenStripKey = (path: string) => "frieren_" + path.replace("/", "_");
 
@@ -128,22 +130,13 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("staff:m1a", strip("staff/m1a"), four, 12);
     make("staff:m1b", strip("staff/m1b"), four, 11);
     make("staff:cast", strip("staff/cast"), four, 9);
-    make("staff:charge-start", "staff_mana", FRIEREN_CHARGE.staff.start, 12);
+    make("staff:charge-start", strip("staff/mana"), FRIEREN_CHARGE.staff.start, 10);
     make("staff:charge", strip("staff/hold"), FRIEREN_CHARGE.staff.loop, 8, -1);
-    make("staff:charge-end", "staff_mana", FRIEREN_CHARGE.staff.end, 12);
+    make("staff:charge-end", strip("staff/mana"), FRIEREN_CHARGE.staff.end, 12);
 
-    // K: bocejo da sonolenta ↔ postura da desperta (texturas diferentes, mesmos pés em 280).
-    const tex = (t: "sleepy" | "awake") => (t === "sleepy" ? strip("sleepy/idle") : "frieren_idle");
-    for (const [key, frames] of [
-      ["frieren:wake", FRIEREN_WAKE_FRAMES],
-      ["frieren:doze", FRIEREN_SLEEP_FRAMES],
-    ] as const)
-      if (!scene.anims.exists(key))
-        scene.anims.create({
-          key,
-          frames: frames.map((f) => ({ key: tex(f.tex), frame: f.frame })),
-          frameRate: 8,
-        });
+    // K: folha awake/wake (sonolenta → desperta) e o reverso para voltar a ter sono.
+    make("frieren:wake", strip("awake/wake"), FRIEREN_WAKE_FRAMES, 8);
+    make("frieren:doze", strip("awake/wake"), FRIEREN_SLEEP_FRAMES, 8);
 
     // Transformação original do cajado.
     make("frieren:summon", "summon", [...all, 8, 9], 10);

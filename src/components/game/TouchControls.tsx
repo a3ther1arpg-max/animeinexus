@@ -38,6 +38,7 @@ function Btn({
 
 const TRANSFORM_LABELS: Record<CharacterId, [string, string]> = {
   frieren: ["Despertar", "Cajado"],
+  jotaro: ["Star Platinum", "Star Platinum Ultimate"],
   goku: ["Kaioken", "Super Sayajin"],
   naruto: ["Modo Sábio", "Modo 1 cauda"],
   luffy: ["Haki", "Gear Second"],

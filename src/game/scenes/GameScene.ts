@@ -7,6 +7,8 @@ import { FORM_IDS, FORM_LABEL, KI_BALL_DAMAGE, RESPAWN_FALL_DAMAGE, attackDamage
 import { Player, SCALE } from '../entities/Player';
 import { FRIEREN_STRIPS, Frieren, frierenStripKey } from '../entities/Frieren';
 import { Luffy } from '../entities/Luffy';
+import { Jotaro } from '../entities/Jotaro';
+import { FreezeState, JOTARO_STRIP_PATHS, THE_WORLD, jotaroStripKey } from '../jotaroRules';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { Naruto } from '../entities/Naruto';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
@@ -21,7 +23,7 @@ export interface GameConfig {
   net?: NetLink;
 }
 
-type Fighter = Player | Naruto | Luffy | Frieren;
+type Fighter = Player | Naruto | Luffy | Frieren | Jotaro;
 interface Target {
   bounds(): Phaser.Geom.Rectangle;
   hit(dmg: number, dir: number, knockback?: number): void;
@@ -31,11 +33,20 @@ const GROUND_HEIGHT = 90;
 const kiBallTexture = (form: string) => `ki_ball_${form}`;
 const KI_BALL_SPEED = 720;
 const SEND_MS = 50;
+/** Cor de quem está com o tempo parado (The World). */
+const FROZEN_TINT = 0x9aa8ff;
+
+/** Para/retoma o movimento de um corpo sem apagar a velocidade (o empurrão dos golpes sai na retomada). */
+function setBodyFrozen(obj: Phaser.GameObjects.GameObject, frozen: boolean): void {
+  const body = obj.body as Phaser.Physics.Arcade.Body | null;
+  if (body) body.moves = !frozen;
+}
 
 /** Boneco de treino (modo single). */
 class Dummy implements Target {
   sprite: Phaser.Physics.Arcade.Sprite;
   hp = 100;
+  readonly frozen = new FreezeState();
   private bar: Phaser.GameObjects.Graphics;
   constructor(private scene: Phaser.Scene, x: number, y: number, colliders: Phaser.GameObjects.GameObject[]) {
     this.sprite = scene.physics.add.sprite(x, y, 'dummy').setOrigin(0.5, 1).setDepth(4);
@@ -51,7 +62,7 @@ class Dummy implements Target {
     this.hp = Math.max(0, this.hp - dmg);
     this.sprite.setVelocity(dir * knockback, -160);
     this.sprite.setTintFill(0xffffff);
-    this.scene.time.delayedCall(70, () => this.sprite.clearTint());
+    this.scene.time.delayedCall(70, () => (this.frozen.active ? this.sprite.setTint(FROZEN_TINT) : this.sprite.clearTint()));
     const t = this.scene.add
       .text(this.sprite.x, this.sprite.y - 120, `-${dmg}`, { fontFamily: 'monospace', fontSize: '20px', color: '#ffdd44', fontStyle: 'bold' })
       .setOrigin(0.5)
@@ -61,6 +72,18 @@ class Dummy implements Target {
     if (this.hp <= 0) {
       this.scene.events.emit('hint', 'Boneco nocauteado! Ele volta em 1s');
       this.scene.time.delayedCall(1000, () => (this.hp = 100));
+    }
+  }
+  /** The World: para no lugar; continua levando dano e voa com o último golpe ao retomar. */
+  freeze(ms: number) {
+    this.frozen.start(ms);
+    setBodyFrozen(this.sprite, true);
+    this.sprite.setTint(FROZEN_TINT);
+  }
+  tick(delta: number) {
+    if (this.frozen.tick(delta)) {
+      setBodyFrozen(this.sprite, false);
+      this.sprite.clearTint();
     }
   }
   draw() {
@@ -80,10 +103,12 @@ class Remote implements Target {
   hp = 100;
   energy = 0;
   form = 'normal';
+  /** Tempo parado do outro jogador (só visual aqui; quem congela de fato é o aparelho dele). */
+  readonly frozen = new FreezeState();
   private tx = 0;
   private ty = 0;
   constructor(private scene: Phaser.Scene, private net: NetLink, x: number, y: number) {
-    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'frieren' ? frierenStripKey('sleepy/idle') : net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
+    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'frieren' ? frierenStripKey('sleepy/idle') : net.remoteCharacter === 'jotaro' ? jotaroStripKey('base', 'idle') : net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
     this.sprite.setOrigin(0.5, OVERRIDE_ANCHOR.feetY / OVERRIDE_ANCHOR.h);
     this.tx = x;
     this.ty = y;
@@ -98,7 +123,9 @@ class Remote implements Target {
     this.energy = m.en;
     this.form = m.form;
   }
-  step() {
+  step(delta: number) {
+    if (this.frozen.tick(delta)) this.sprite.clearTint();
+    else if (this.frozen.active && !this.sprite.tintFill) this.sprite.setTint(FROZEN_TINT);
     this.sprite.x += (this.tx - this.sprite.x) * 0.45;
     this.sprite.y += (this.ty - this.sprite.y) * 0.45;
   }
@@ -112,6 +139,18 @@ class Remote implements Target {
     this.scene.time.delayedCall(70, () => this.sprite.clearTint());
   }
 }
+
+const SINGLE_HINTS: Record<CharacterId, string> = {
+  naruto: 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda',
+  luffy: 'Bazooka/Gatling/Sino · K Haki · G Gear Second',
+  frieren: 'magia (Zoltraak no cajado) · K despertar · G cajado',
+  jotaro: 'investida / The World (K) / ORA (G) · K Star Platinum · G Ultimate',
+  goku: 'ki (segure) · G SSJ · K Kaioken',
+};
+const FORM_TEXT: Record<string, string> = {
+  staff: 'CAJADO', sleepy: 'SONOLENTA', awake: 'DESPERTA', sage: 'MODO SÁBIO', kyubi: '1 CAUDA',
+  haki: 'HAKI', gear: 'GEAR SECOND', quick: 'STAR PLATINUM', ultimate: 'STAR PLATINUM · ULTIMATE',
+};
 
 export class GameScene extends Phaser.Scene {
   private cfg!: GameConfig;
@@ -142,6 +181,8 @@ export class GameScene extends Phaser.Scene {
   private offNet?: () => void;
   /** Margem extra de cada lado quando a tela é mais larga que 16:9 (arena fica centralizada). */
   private ox = 0;
+  /** The World: tempo parado do MEU lutador (fui congelado pelo Jotaro do outro jogador). */
+  private playerFrozen = new FreezeState();
 
   constructor() {
     super('GameScene');
@@ -153,6 +194,7 @@ export class GameScene extends Phaser.Scene {
     this.solids = [];
     this.dummies = [];
     this.remote = undefined;
+    this.playerFrozen = new FreezeState();
     this.ko = false; this.deaths = 0; this.enemyDeaths = 0; this.ended = false; this.ownPick = undefined; this.otherPick = undefined;
   }
 
@@ -173,13 +215,16 @@ export class GameScene extends Phaser.Scene {
     for(const key of newSheets) this.load.spritesheet(key,'/fighters-v2/'+key+'.webp',{frameWidth:256,frameHeight:300});
     this.load.image('hud_frieren','/fighters-v2/hud.webp');
     // frieren_mana.png: rebuilt from the new art with boots centred like frieren_idle (x≈142) and feet at y=460.
-    for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['frieren_hold', 'frieren_hold.webp'], ['staff_mana', 'staff_mana.webp']] as const) {
+    for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['frieren_hold', 'frieren_hold.webp']] as const) {
       this.load.spritesheet(key, '/fighters-v2/' + file, { frameWidth: 256, frameHeight: 512 });
     }
     // Frieren sonolenta / desperta / cajado: folhas de 4 quadros 256x300, pés em 280.
     for (const path of FRIEREN_STRIPS) {
       this.load.spritesheet(frierenStripKey(path), '/fighters-v2/frieren/' + path + '.webp', { frameWidth: 256, frameHeight: 300 });
     }
+    // Jotaro: base / rápido (K) / ultimate (G), folhas de 4 quadros 256x300, pés em 280.
+    for (const { key, url } of JOTARO_STRIP_PATHS) this.load.spritesheet(key, url, { frameWidth: 256, frameHeight: 300 });
+    this.load.image('hud_jotaro', '/fighters-v2/jotaro/hud.webp');
     this.load.image('ki_ball_magic','/fighters-v2/magic.webp');
     this.load.image('ki_ball_zoltraak','/fighters-v2/magic.webp');
     for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
@@ -201,6 +246,7 @@ export class GameScene extends Phaser.Scene {
     Player.createAnimations(this);
     Naruto.createAnimations(this);
     Luffy.createAnimations(this);
+    Jotaro.createAnimations(this);
     this.makeDummyTexture();
 
     this.ox = this.cfg.mode === 'multi' ? (width - 960) / 2 : 0;
@@ -212,7 +258,7 @@ export class GameScene extends Phaser.Scene {
     if (this.cfg.mode === 'multi') this.buildArena();
     else this.buildTrainingGround();
 
-    const C = this.cfg.character === 'frieren' ? Frieren : this.cfg.character === 'naruto' ? Naruto : this.cfg.character === 'luffy' ? Luffy : Player;
+    const C = this.cfg.character === 'jotaro' ? Jotaro : this.cfg.character === 'frieren' ? Frieren : this.cfg.character === 'naruto' ? Naruto : this.cfg.character === 'luffy' ? Luffy : Player;
     this.player = new C(this, this.spawn.x, this.spawn.y, this.controls);
     this.player.setDepth(5);
     for (const s of this.solids) this.physics.add.collider(this.player, s);
@@ -230,6 +276,7 @@ export class GameScene extends Phaser.Scene {
     this.player.on('melee', (rect: Phaser.Geom.Rectangle, dmg: number, dir: number, knockback = 260) => {
       for (const t of this.targets()) if (Phaser.Geom.Rectangle.Overlaps(rect, t.bounds())) t.hit(dmg, dir, knockback);
     });
+    this.player.on('timestop', (ms: number) => this.timeStop(ms));
     this.player.on('no-ki', () => (this.hud.flash = 350));
     this.player.on('hint', (text: string) => this.showHint(text));
     this.events.on('hint', (text: string) => this.showHint(text));
@@ -247,7 +294,7 @@ export class GameScene extends Phaser.Scene {
     if (this.cfg.mode === 'single') {
       this.add
         .text(width - 12, height - 10,
-          '← → andar · Shift correr · Espaço pular · M1 combo · C carregar · Q ' + (this.cfg.character === 'naruto' ? 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda' : this.cfg.character === 'luffy' ? 'Bazooka/Gatling/Sino · K Haki · G Gear Second' : this.cfg.character === 'frieren' ? 'magia (Zoltraak no cajado) · K despertar · G cajado' : 'ki (segure) · G SSJ · K Kaioken') + ' · H restaurar',
+          '← → andar · Shift correr · Espaço pular · M1 combo · C carregar · Q ' + SINGLE_HINTS[this.cfg.character] + ' · H restaurar',
           { fontFamily: 'monospace', fontSize: '12px', color: '#fff' })
         .setOrigin(1, 1)
         .setShadow(1, 1, '#000', 2)
@@ -320,9 +367,13 @@ export class GameScene extends Phaser.Scene {
     }
     if (m.t === 's') this.remote?.apply(m);
     else if (m.t === 'hit') this.damagePlayer(m.dmg, m.dir, m.knockback);
-    else if (m.t === 'ball') this.spawnKiBall(this.remoteBalls, m.x, m.y, m.dir as 1 | -1, m.size, m.form);
+    else if (m.t === 'ball') {
+      const ball = this.spawnKiBall(this.remoteBalls, m.x, m.y, m.dir as 1 | -1, m.size, m.form);
+      if (this.remote?.frozen.active) setBodyFrozen(ball, true);
+    }
     else if (m.t === 'death') { this.enemyDeaths = m.deaths; if (m.deaths >= MATCH_DEATH_LIMIT) this.endMatch(true); }
     else if (m.t === 'pick') { this.otherPick = m.ch; this.tryRematch(); }
+    else if (m.t === 'freeze') this.freezePlayer(Math.min(m.ms, THE_WORLD.maxNetMs));
   }
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
@@ -333,7 +384,7 @@ export class GameScene extends Phaser.Scene {
 
   private endMatch(won: boolean): void {
     if (this.ended) return;
-    this.releaseGrab(); this.freePlayer();
+    this.releaseGrab(); this.freePlayer(); this.unfreezePlayer();
     this.ended = true;
     this.game.events.emit('match-end', won);
   }
@@ -349,7 +400,7 @@ export class GameScene extends Phaser.Scene {
   private knockOut(): void {
     if (this.ko || this.ended) return;
     this.ko = true;
-    this.controls.resetCombo(); this.releaseGrab(); this.freePlayer();
+    this.controls.resetCombo(); this.releaseGrab(); this.freePlayer(); this.unfreezePlayer();
     this.player.die();
     this.showHint('K.O.!');
     this.cameras.main.shake(250, 0.01);
@@ -365,6 +416,46 @@ export class GameScene extends Phaser.Scene {
       this.invulnerable = 1200;
       this.ko = false;
     });
+  }
+
+  /** Star Platinum: The World — só o inimigo para; o Jotaro e a cena continuam. */
+  private timeStop(ms: number): void {
+    const { x, y } = this.player;
+    const ring = this.add.circle(x, y - 60, 20, 0xb9a6ff, 0.35).setStrokeStyle(4, 0xffffff, 0.9).setDepth(8);
+    this.tweens.add({ targets: ring, scale: 30, alpha: 0, duration: 650, ease: 'Cubic.easeOut', onComplete: () => ring.destroy() });
+    this.showHint('Star Platinum: The World!');
+    for (const d of this.dummies) d.freeze(ms);
+    if (this.remote && this.cfg.net) {
+      this.remote.frozen.start(ms);
+      this.cfg.net.send({ t: 'freeze', ms });
+      // Projéteis que o alvo já tinha lançado também param na minha tela.
+      for (const b of this.remoteBalls.getChildren()) setBodyFrozen(b, true);
+    }
+  }
+
+  /** Fui congelado: não ajo, minhas magias/tiros param, mas continuo levando dano. */
+  private freezePlayer(ms: number): void {
+    if (this.ko || this.ended || ms <= 0) return;
+    this.releaseGrab();
+    this.playerFrozen.start(ms);
+    setBodyFrozen(this.player, true);
+    this.player.anims.pause();
+    for (const b of this.kiBalls.getChildren()) setBodyFrozen(b, true);
+    this.showHint('O tempo parou!');
+  }
+
+  /** Retomada segura: corpo, animação, projéteis e combo voltam ao normal. */
+  private unfreezePlayer(): void {
+    if (!this.playerFrozen.clear()) return;
+    this.resumePlayer();
+  }
+
+  private resumePlayer(): void {
+    setBodyFrozen(this.player, false);
+    this.player.anims.resume();
+    if (!this.player.tintFill) this.player.clearTint();
+    for (const b of this.kiBalls.getChildren()) setBodyFrozen(b, false);
+    this.controls.resetCombo();
   }
 
   private spawnDummy(): void {
@@ -429,9 +520,12 @@ export class GameScene extends Phaser.Scene {
     this.controls.update();
     this.invulnerable = Math.max(0, this.invulnerable - delta);
     if(this.heldMs>0){ if(delta>=this.heldMs)this.freePlayer(); else this.heldMs-=delta; }
-    if (!this.heldMs && (!this.ended || this.ko)) this.player.update(delta);
+    if (this.playerFrozen.tick(delta)) this.resumePlayer();
+    const frozen = this.playerFrozen.active;
+    if (frozen && !this.player.tintFill) this.player.setTint(FROZEN_TINT);
+    if (!frozen && !this.heldMs && (!this.ended || this.ko)) this.player.update(delta);
     if (this.ended && !this.ko) this.player.setVelocityX(0);
-    if (!this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
+    if (!frozen && !this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
       for (const target of this.targets()) if (this.player.tryRasenganContact(target.bounds())) break;
     }
     const { width, height } = this.scale;
@@ -444,6 +538,7 @@ export class GameScene extends Phaser.Scene {
       if (ball.x < -this.ox - 150 || ball.x > width - this.ox + 150) ball.destroy();
     }
     for (const ball of this.kiBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
+      if (frozen) continue;
       const b = ball.getBounds();
       const t = this.targets().find((tg) => Phaser.Geom.Rectangle.Overlaps(b, tg.bounds()));
       if (t) {
@@ -452,11 +547,16 @@ export class GameScene extends Phaser.Scene {
       }
     }
     for (const ball of this.remoteBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
+      if (this.remote?.frozen.active) continue;
       if (Phaser.Geom.Rectangle.Overlaps(ball.getBounds(), this.player.getBounds())) ball.destroy();
     }
 
-    for (const d of this.dummies) d.draw();
-    this.remote?.step();
+    for (const d of this.dummies) { d.tick(delta); d.draw(); }
+    const enemyWasFrozen = this.remote?.frozen.active;
+    this.remote?.step(delta);
+    if (enemyWasFrozen && !this.remote?.frozen.active) {
+      for (const ball of this.remoteBalls.getChildren()) setBodyFrozen(ball, false);
+    }
 
     this.sendTimer -= delta;
     if (this.cfg.net && this.sendTimer <= 0) {
@@ -470,7 +570,7 @@ export class GameScene extends Phaser.Scene {
 
     this.hud.update(this.player.hp, this.player.energy, this.player.form, delta);
     if (this.remote && this.enemyHud) this.enemyHud.update(this.remote.hp, this.remote.energy, this.remote.form, delta);
-    this.formText.setText(this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId] : this.player.form === 'staff' ? 'CAJADO' : this.player.form === 'sleepy' ? 'SONOLENTA' : this.player.form === 'awake' ? 'DESPERTA' : this.player.form === 'sage' ? 'MODO SÁBIO' : this.player.form === 'kyubi' ? '1 CAUDA' : this.player.form === 'haki' ? 'HAKI' : this.player.form === 'gear' ? 'GEAR SECOND' : '');
+    this.formText.setText(this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId] : FORM_TEXT[this.player.form] ?? '');
     this.stockText.setText(this.cfg.mode === 'multi' ? `${remainingLives(this.deaths)} VIDAS × ${remainingLives(this.enemyDeaths)} VIDAS` : '');
     if (this.hintTime > 0) {
       this.hintTime -= delta;

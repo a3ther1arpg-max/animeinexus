@@ -11,7 +11,8 @@ export const FRIEREN_CHARGE: Record<
 > = {
   sleepy: { start: [0, 1, 2], loop: [2, 3], end: [2, 1, 0] },
   awake: { start: [0, 1, 2, 3, 4], loop: [5, 6, 7, 8, 0, 1, 2, 3, 4], end: [5, 6, 7] },
-  staff: { start: [0, 1, 2, 3, 4], loop: [0, 1, 2, 3], end: [5, 6, 7] },
+  // staff/mana (4 quadros 256x300) no início e no fim; loop continua em staff/hold.
+  staff: { start: [0, 1, 2, 3], loop: [0, 1, 2, 3], end: [2, 1, 0] },
 };
 
 /**
@@ -29,18 +30,9 @@ export function chargeReleaseFrame(
   return Math.min(endLen - 1, Math.max(0, endLen - startIndex));
 }
 
-/** Transição do K (sem arte própria): bocejo da sonolenta ↔ postura da desperta. */
-export const FRIEREN_WAKE_FRAMES: { tex: "sleepy" | "awake"; frame: number }[] = [
-  { tex: "sleepy", frame: 1 },
-  { tex: "sleepy", frame: 2 },
-  { tex: "awake", frame: 0 },
-];
-export const FRIEREN_SLEEP_FRAMES: { tex: "sleepy" | "awake"; frame: number }[] = [
-  { tex: "awake", frame: 0 },
-  { tex: "sleepy", frame: 2 },
-  { tex: "sleepy", frame: 1 },
-  { tex: "sleepy", frame: 0 },
-];
+/** Transição do K na folha awake/wake: despertar = ordem normal, voltar a ter sono = reverso. */
+export const FRIEREN_WAKE_FRAMES = [0, 1, 2, 3];
+export const FRIEREN_SLEEP_FRAMES = [...FRIEREN_WAKE_FRAMES].reverse();
 
 /** Custo de G nesta ativação: 0 ao guardar o cajado ou se a invocação já foi paga (ex.: interrompida por golpe). */
 export function staffSummonCost(form: FrierenForm, alreadyPaid: boolean): number {

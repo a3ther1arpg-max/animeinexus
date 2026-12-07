@@ -3,14 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import type { CharacterId, NetLink } from "@/game/net";
 import { TouchControls } from "@/components/game/TouchControls";
+import { NAMES, PAGES, nextPagePick, pageFor, stepRoster } from "@/game/selection";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Anime Nexus — Goku, Naruto, Luffy e Frieren" },
-      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy e Frieren: treino solo ou duelo online com um amigo." },
-      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy e Frieren" },
-      { property: "og:description", content: "Treino solo ou duelo online entre Goku, Naruto, Luffy e Frieren." },
+      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren e Jotaro" },
+      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren e Jotaro: treino solo ou duelo online com um amigo." },
+      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy, Frieren e Jotaro" },
+      { property: "og:description", content: "Treino solo ou duelo online entre Goku, Naruto, Luffy, Frieren e Jotaro." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -69,32 +70,30 @@ function Menu({ onPick }: { onPick: (m: Mode) => void }) {
   );
 }
 
-const ROSTER: CharacterId[] = ["naruto", "goku", "luffy", "frieren"];
-const NAMES: Record<CharacterId, string> = { naruto: "NARUTO", goku: "GOKU", luffy: "LUFFY", frieren: "FRIEREN" };
-/** Posição (%) de cada retrato na arte da seleção. */
-const CARD_LEFT: Record<CharacterId, string> = { naruto: "left-[31.4%]", goku: "left-[44.5%]", luffy: "left-[57.2%]", frieren: "left-[57.2%]" };
+/** Posição das 3 cartas na arte da seleção (esquerda, meio, direita); igual em todas as artes. */
+const SLOT_CLASS = ["left-[31.4%]", "left-[44.5%]", "left-[57.2%]"];
 
 export function CharacterPicker({ onPick, onBack, title }: { onPick: (c: CharacterId) => void; onBack?: () => void; title?: string }) {
   const [ch, setCh] = useState<CharacterId | null>(null);
-  const step = (d: number) => setCh((c) => ROSTER[(ROSTER.indexOf(c ?? "goku") + d + ROSTER.length) % ROSTER.length] ?? "naruto");
   const hot = "absolute cursor-pointer";
-  const shifted = ch === "luffy" || ch === "frieren";
-  const selectionImage = ch === "frieren" ? SCREEN_IMAGES.select_frieren : ch === "naruto" ? SCREEN_IMAGES.select_naruto_new : ch === "goku" ? SCREEN_IMAGES.select_goku_new : ch === "luffy" ? SCREEN_IMAGES.select_luffy : SCREEN_IMAGES.select_new;
+  const page = pageFor(ch);
+  const next = nextPagePick(page);
+  const selectionImage = ch === "frieren" ? SCREEN_IMAGES.select_frieren : ch === "naruto" ? SCREEN_IMAGES.select_naruto_new : ch === "goku" ? SCREEN_IMAGES.select_goku_new : ch === "luffy" ? SCREEN_IMAGES.select_luffy : ch === "jotaro" ? SCREEN_IMAGES.select_jotaro : SCREEN_IMAGES.select_new;
   return (
     <Stage>
       <img src={selectionImage} alt={ch ? `Seleção: ${NAMES[ch]} destacado` : "Seleção de personagem"} className="absolute inset-0 h-full w-full select-none" draggable={false} />
-      {(shifted ? ROSTER.slice(1) : ROSTER.slice(0,3)).map((c,i) => (
+      {PAGES[page]!.map((c, i) => (
         <button
           key={c}
           aria-label={NAMES[c]}
           aria-pressed={ch === c}
-          className={`${hot} ${CARD_LEFT[ROSTER[i]!]} top-[37.5%] h-[22.5%] w-[11.8%] rounded-sm transition-shadow ${ch === c ? "select-glow" : ""}`}
+          className={`${hot} ${SLOT_CLASS[i]} top-[37.5%] h-[22.5%] w-[11.8%] rounded-sm transition-shadow ${ch === c ? "select-glow" : ""}`}
           onClick={() => setCh(c)}
         />
       ))}
-      <button className="game-btn-sm absolute right-[2%] top-[3%]" onClick={() => setCh(shifted ? "naruto" : "frieren")}>{shifted ? "NARUTO" : "FRIEREN"}</button>
-      <button aria-label="Anterior" className={`${hot} left-[27%] top-[44%] h-[10%] w-[4%]`} onClick={() => step(-1)} />
-      <button aria-label="Próximo" className={`${hot} left-[69.5%] top-[44%] h-[10%] w-[4%]`} onClick={() => step(1)} />
+      <button className="game-btn-sm absolute right-[2%] top-[3%] z-10" onClick={() => setCh(next)}>{NAMES[next]}</button>
+      <button aria-label="Anterior" className={`${hot} left-[27%] top-[44%] h-[10%] w-[4%]`} onClick={() => setCh((c) => stepRoster(c, -1))} />
+      <button aria-label="Próximo" className={`${hot} left-[69.5%] top-[44%] h-[10%] w-[4%]`} onClick={() => setCh((c) => stepRoster(c, 1))} />
       <button
         aria-label="Select"
         disabled={!ch}
@@ -104,7 +103,7 @@ export function CharacterPicker({ onPick, onBack, title }: { onPick: (c: Charact
       <p className="absolute top-[64%] w-full text-center font-game text-[3.4vmin] text-game-gold drop-shadow-[0_2px_0_oklch(0.2_0.05_30)]">
         {ch ? NAMES[ch] : title ?? "Escolha seu personagem"}
       </p>
-      {onBack && <button className="game-btn-sm absolute left-[2%] top-[3%]" onClick={onBack}>← Voltar</button>}
+      {onBack && <button className="game-btn-sm absolute left-[2%] top-[3%] z-10" onClick={onBack}>← Voltar</button>}
     </Stage>
   );
 }

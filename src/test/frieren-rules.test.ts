@@ -36,17 +36,24 @@ describe("Frieren: carga (C)", () => {
     }
   });
 
-  it("na sonolenta a saída espelha o quadro em que o início parou", () => {
-    const { start, end } = FRIEREN_CHARGE.sleepy;
-    start.forEach((shown, i) => {
-      expect(end[chargeReleaseFrame("sleepy", true, i + 1)]).toBe(shown);
-    });
+  it("na sonolenta e no cajado a saída espelha o quadro em que o início parou", () => {
+    for (const form of ["sleepy", "staff"] as const) {
+      const { start, end } = FRIEREN_CHARGE[form];
+      start.forEach((shown, i) => {
+        expect(end[chargeReleaseFrame(form, true, i + 1)]).toBe(Math.min(shown, end[0]!));
+      });
+    }
+  });
+
+  it("cajado: início [0,1,2,3] e fim [2,1,0] na folha staff/mana", () => {
+    expect(FRIEREN_CHARGE.staff.start).toEqual([0, 1, 2, 3]);
+    expect(FRIEREN_CHARGE.staff.end).toEqual([2, 1, 0]);
   });
 
   it("soltar cedo pula a parte da saída com aura que ainda não cresceu", () => {
     expect(chargeReleaseFrame("awake", true, 1)).toBe(2);
     expect(chargeReleaseFrame("staff", true, 2)).toBe(1);
-    expect(chargeReleaseFrame("staff", true, 5)).toBe(0);
+    expect(chargeReleaseFrame("staff", true, 4)).toBe(0);
   });
 });
 
@@ -58,10 +65,8 @@ describe("Frieren: transformações", () => {
     expect(staffSummonCost("staff", true)).toBe(0);
   });
 
-  it("K passa pelo bocejo da sonolenta e pela postura desperta", () => {
-    expect(FRIEREN_WAKE_FRAMES[0]?.tex).toBe("sleepy");
-    expect(FRIEREN_WAKE_FRAMES.at(-1)?.tex).toBe("awake");
-    expect(FRIEREN_SLEEP_FRAMES[0]?.tex).toBe("awake");
-    expect(FRIEREN_SLEEP_FRAMES.at(-1)).toEqual({ tex: "sleepy", frame: 0 });
+  it("K usa a folha awake/wake e o seu reverso", () => {
+    expect(FRIEREN_WAKE_FRAMES).toEqual([0, 1, 2, 3]);
+    expect(FRIEREN_SLEEP_FRAMES).toEqual([3, 2, 1, 0]);
   });
 });
