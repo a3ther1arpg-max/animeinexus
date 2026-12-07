@@ -3,7 +3,17 @@ import { pressTouchAction, resetTouchState, touchState, type Action } from "@/ga
 import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import type { CharacterId } from "@/game/net";
 
-function Btn({ img, action, label, className }: { img: string; action: Action; label: string; className: string }) {
+function Btn({
+  img,
+  action,
+  label,
+  className,
+}: {
+  img: string;
+  action: Action;
+  label: string;
+  className: string;
+}) {
   const set = (v: boolean) => (e: React.PointerEvent) => {
     e.preventDefault();
     if (v) e.currentTarget.setPointerCapture(e.pointerId);
@@ -27,7 +37,7 @@ function Btn({ img, action, label, className }: { img: string; action: Action; l
 }
 
 const TRANSFORM_LABELS: Record<CharacterId, [string, string]> = {
-  frieren: ["Cajado", "Cajado"],
+  frieren: ["Despertar", "Cajado"],
   goku: ["Kaioken", "Super Sayajin"],
   naruto: ["Modo Sábio", "Modo 1 cauda"],
   luffy: ["Haki", "Gear Second"],
@@ -65,13 +75,38 @@ export function TouchControls({ character }: { character: CharacterId }) {
         <Btn img={SCREEN_IMAGES.touch_right} action="right" label="Direita" className={size} />
       </div>
       <div style={SAFE_RIGHT} className="absolute grid grid-cols-4 items-end gap-[1.5vmin]">
-        <Btn img={SCREEN_IMAGES.touch_k} action="kaioken" label={`Transformar I (${t1})`} className={size} />
-        {character !== "frieren" ? <Btn img={SCREEN_IMAGES.touch_g} action="ssj" label={`Transformar II (${t2})`} className={size} /> : <span />}
-        <Btn img={SCREEN_IMAGES.btn_special} action="charge" label="Carregar energia" className={`${size} opacity-90`} />
+        <Btn
+          img={SCREEN_IMAGES.touch_k}
+          action="kaioken"
+          label={`Transformar I (${t1})`}
+          className={size}
+        />
+        <Btn
+          img={SCREEN_IMAGES.touch_g}
+          action="ssj"
+          label={`Transformar II (${t2})`}
+          className={size}
+        />
+        <Btn
+          img={SCREEN_IMAGES.btn_special}
+          action="charge"
+          label="Carregar energia"
+          className={`${size} opacity-90`}
+        />
         <Btn img={SCREEN_IMAGES.touch_jump} action="jump" label="Pular" className={size} />
         <Btn img={SCREEN_IMAGES.touch_run} action="run" label="Correr (segurar)" className={size} />
-        <Btn img={SCREEN_IMAGES.touch_special} action="shoot" label="Ataque especial" className={size} />
-        <Btn img={SCREEN_IMAGES.touch_punch} action="punch" label="Ataque" className={`${size} col-span-2 justify-self-center`} />
+        <Btn
+          img={SCREEN_IMAGES.touch_special}
+          action="shoot"
+          label="Ataque especial"
+          className={size}
+        />
+        <Btn
+          img={SCREEN_IMAGES.touch_punch}
+          action="punch"
+          label="Ataque"
+          className={`${size} col-span-2 justify-self-center`}
+        />
       </div>
     </div>
   );

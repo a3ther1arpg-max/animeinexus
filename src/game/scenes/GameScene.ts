@@ -5,7 +5,7 @@ import { FIGHTER_STRIPS, SCREEN_IMAGES } from '../fighterAssets';
 import type { FormId } from '../forms';
 import { FORM_IDS, FORM_LABEL, KI_BALL_DAMAGE, RESPAWN_FALL_DAMAGE, attackDamage } from '../forms';
 import { Player, SCALE } from '../entities/Player';
-import { Frieren } from '../entities/Frieren';
+import { FRIEREN_STRIPS, Frieren, frierenStripKey } from '../entities/Frieren';
 import { Luffy } from '../entities/Luffy';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { Naruto } from '../entities/Naruto';
@@ -83,7 +83,7 @@ class Remote implements Target {
   private tx = 0;
   private ty = 0;
   constructor(private scene: Phaser.Scene, private net: NetLink, x: number, y: number) {
-    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'frieren' ? 'frieren_idle' : net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
+    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'frieren' ? frierenStripKey('sleepy/idle') : net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
     this.sprite.setOrigin(0.5, OVERRIDE_ANCHOR.feetY / OVERRIDE_ANCHOR.h);
     this.tx = x;
     this.ty = y;
@@ -176,7 +176,12 @@ export class GameScene extends Phaser.Scene {
     for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['frieren_hold', 'frieren_hold.webp'], ['staff_mana', 'staff_mana.webp']] as const) {
       this.load.spritesheet(key, '/fighters-v2/' + file, { frameWidth: 256, frameHeight: 512 });
     }
+    // Frieren sonolenta / desperta / cajado: folhas de 4 quadros 256x300, pés em 280.
+    for (const path of FRIEREN_STRIPS) {
+      this.load.spritesheet(frierenStripKey(path), '/fighters-v2/frieren/' + path + '.webp', { frameWidth: 256, frameHeight: 300 });
+    }
     this.load.image('ki_ball_magic','/fighters-v2/magic.webp');
+    this.load.image('ki_ball_zoltraak','/fighters-v2/magic.webp');
     for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
       if(newSheets.includes(tex) || ['luffy_gear_elastic','luffy_haki_gatling_a','luffy_haki_gatling_b'].includes(tex)) continue;
       this.load.spritesheet(tex, url, { frameWidth: stripFrameWidth(tex), frameHeight: OVERRIDE_ANCHOR.h });
@@ -217,7 +222,7 @@ export class GameScene extends Phaser.Scene {
     this.remoteBalls = this.physics.add.group({ allowGravity: false });
 
     this.player.on('fire', (x: number, y: number, dir: 1 | -1, size: number, form: string) => {
-      this.spawnKiBall(this.kiBalls, x, y, dir, size, form).setData('dmg', form === 'magic' ? Math.round(size*14) : form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId));
+      this.spawnKiBall(this.kiBalls, x, y, dir, size, form).setData('dmg', form === 'magic' ? Math.round(size*14) : form === 'zoltraak' ? Math.round(size*16) : form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId));
       this.cfg.net?.send({ t: 'ball', x, y, dir, size, form });
     });
     this.player.on('grab',()=>this.grab());
@@ -242,7 +247,7 @@ export class GameScene extends Phaser.Scene {
     if (this.cfg.mode === 'single') {
       this.add
         .text(width - 12, height - 10,
-          '← → andar · Shift correr · Espaço pular · M1 combo · C carregar · Q ' + (this.cfg.character === 'naruto' ? 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda' : this.cfg.character === 'luffy' ? 'Bazooka/Gatling/Sino · K Haki · G Gear Second' : this.cfg.character === 'frieren' ? 'magia · K cajado' : 'ki (segure) · G SSJ · K Kaioken') + ' · H restaurar',
+          '← → andar · Shift correr · Espaço pular · M1 combo · C carregar · Q ' + (this.cfg.character === 'naruto' ? 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda' : this.cfg.character === 'luffy' ? 'Bazooka/Gatling/Sino · K Haki · G Gear Second' : this.cfg.character === 'frieren' ? 'magia (Zoltraak no cajado) · K despertar · G cajado' : 'ki (segure) · G SSJ · K Kaioken') + ' · H restaurar',
           { fontFamily: 'monospace', fontSize: '12px', color: '#fff' })
         .setOrigin(1, 1)
         .setShadow(1, 1, '#000', 2)
@@ -465,7 +470,7 @@ export class GameScene extends Phaser.Scene {
 
     this.hud.update(this.player.hp, this.player.energy, this.player.form, delta);
     if (this.remote && this.enemyHud) this.enemyHud.update(this.remote.hp, this.remote.energy, this.remote.form, delta);
-    this.formText.setText(this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId] : this.player.form === 'staff' ? 'CAJADO' : this.player.form === 'sage' ? 'MODO SÁBIO' : this.player.form === 'kyubi' ? '1 CAUDA' : this.player.form === 'haki' ? 'HAKI' : this.player.form === 'gear' ? 'GEAR SECOND' : '');
+    this.formText.setText(this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId] : this.player.form === 'staff' ? 'CAJADO' : this.player.form === 'sleepy' ? 'SONOLENTA' : this.player.form === 'awake' ? 'DESPERTA' : this.player.form === 'sage' ? 'MODO SÁBIO' : this.player.form === 'kyubi' ? '1 CAUDA' : this.player.form === 'haki' ? 'HAKI' : this.player.form === 'gear' ? 'GEAR SECOND' : '');
     this.stockText.setText(this.cfg.mode === 'multi' ? `${remainingLives(this.deaths)} VIDAS × ${remainingLives(this.enemyDeaths)} VIDAS` : '');
     if (this.hintTime > 0) {
       this.hintTime -= delta;
@@ -476,6 +481,8 @@ export class GameScene extends Phaser.Scene {
   private spawnKiBall(group: Phaser.Physics.Arcade.Group, x: number, y: number, dir: 1 | -1, size: number, form: string) {
     const ball = group.create(x, y, kiBallTexture(form)) as Phaser.Physics.Arcade.Sprite;
     ball.setScale(SCALE * size);
+    // Zoltraak: feixe esticado e lilás (mesma arte da magia, local e online).
+    if (form === 'zoltraak') ball.setScale(SCALE * size * 1.8, SCALE * size * 0.6).setTint(0xd9c8ff);
     ball.setFlipX(dir === -1);
     ball.setVelocityX(dir * KI_BALL_SPEED * (size > 1 ? 0.85 : 1));
     ball.setDepth(6);
