@@ -6,7 +6,8 @@ export const FORM_IDS: readonly FormId[] = ['normal', 'ssj', 'kaioken'];
 // ---------------------------------------------------------------------------
 // Balanceamento: tudo que você provavelmente vai querer ajustar fica aqui.
 // ---------------------------------------------------------------------------
-export const HP_MAX = 100;
+// Vida máxima padrão (era 100): lutas mais longas junto com DAMAGE_SCALE em balance.ts.
+export const HP_MAX = 150;
 export const KI_MAX = 100;
 export const MIN_HP = 1; // o Kaioken nunca mata: ao chegar aqui ele desliga sozinho
 
@@ -66,6 +67,8 @@ export const TRANSFORM_FRAMES = { to: [0, 1, 2, 3, 4, 5, 6, 7], back: [7, 8, 9, 
  *  - Super Sayajin gasta KI e desliga sozinho ao chegar em 0.
  */
 export class PowerState {
+  /** Vida máxima deste personagem (Itadori tem menos; o Sukuna volta com a dele cheia). */
+  maxHp = HP_MAX;
   hp = HP_MAX;
   ki = 0;
   form: FormId = 'normal';
@@ -109,7 +112,7 @@ export class PowerState {
   }
 
   restore(): void {
-    this.hp = HP_MAX;
+    this.hp = this.maxHp;
     this.ki = KI_MAX;
   }
 }

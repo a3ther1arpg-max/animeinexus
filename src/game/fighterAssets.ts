@@ -72,6 +72,7 @@ export const SCREEN_IMAGES = {
   select_frieren: '/fighters-v2/select_frieren.webp',
   // Página direita da seleção: cartas Luffy, Frieren e Jotaro (destacado) já na arte.
   select_jotaro: '/fighters-v2/jotaro/select.webp',
+  select_itadori: '/fighters-v2/itadori/select.webp',
   hud_luffy: updateAsset('hud_luffy'),
   touch_left: updateAsset('touch_left'),
   touch_right: updateAsset('touch_right'),

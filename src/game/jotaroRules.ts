@@ -21,6 +21,12 @@ export const JOTARO_STRIP_PATHS = JOTARO_FORMS.flatMap((form) =>
     url: `/fighters-v2/jotaro/${form}/${anim}.webp`,
   })),
 );
+/** Queda ao morrer, uma por forma (4 quadros 256x300): toca a da forma em que ele caiu. */
+export const jotaroDeathKey = (form: JotaroForm) => `jotaro_${form}_death`;
+export const JOTARO_DEATH_PATHS = JOTARO_FORMS.map((form) => ({
+  key: jotaroDeathKey(form),
+  url: `/fighters-v2/jotaro/${form}/death.webp`,
+}));
 
 // ---------------------------------------------------------------------------
 // Ajustes: proporção do sprite e balanceamento.

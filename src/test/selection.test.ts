@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { NAMES, PAGES, ROSTER, nextPagePick, pageFor, stepRoster } from "../game/selection";
 
-describe("Seleção com cinco personagens", () => {
-  it("todos os cinco aparecem em alguma página e têm nome", () => {
-    expect(ROSTER).toEqual(["naruto", "goku", "luffy", "frieren", "jotaro"]);
+describe("Seleção com seis personagens", () => {
+  it("todos os seis aparecem em alguma página e têm nome", () => {
+    expect(ROSTER).toEqual(["naruto", "goku", "luffy", "frieren", "jotaro", "itadori"]);
     for (const ch of ROSTER) {
       expect(PAGES.flat()).toContain(ch);
       expect(NAMES[ch]).toBeTruthy();
@@ -14,10 +14,11 @@ describe("Seleção com cinco personagens", () => {
     for (const ch of ROSTER) expect(PAGES[pageFor(ch)]).toContain(ch);
   });
 
-  it("setas percorrem os cinco e dão a volta", () => {
+  it("setas percorrem os seis e dão a volta", () => {
     expect(stepRoster("frieren", 1)).toBe("jotaro");
-    expect(stepRoster("jotaro", 1)).toBe("naruto");
-    expect(stepRoster("naruto", -1)).toBe("jotaro");
+    expect(stepRoster("jotaro", 1)).toBe("itadori");
+    expect(stepRoster("itadori", 1)).toBe("naruto");
+    expect(stepRoster("naruto", -1)).toBe("itadori");
   });
 
   it("o botão do canto leva à próxima página com o personagem novo dela", () => {

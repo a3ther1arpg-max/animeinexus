@@ -49,6 +49,7 @@ const TRANSFORM_LABELS: Record<CharacterId, [string, string]> = {
   goku: ["Kaioken", "Super Sayajin"],
   naruto: ["Modo Sábio", "Modo 1 cauda"],
   luffy: ["Haki", "Gear Second"],
+  itadori: ["Shibuya", "Sukuna (ao cair com 100%)"],
 };
 
 /** Margem do aparelho (env(safe-area-inset-*), 0 sem entalhe) + o respiro original em vmin. */

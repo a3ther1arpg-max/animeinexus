@@ -10,10 +10,10 @@ import { TRAINING_GROUND } from "@/game/maps";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren e Jotaro" },
-      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren e Jotaro: treino solo ou duelo online com um amigo." },
-      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy, Frieren e Jotaro" },
-      { property: "og:description", content: "Treino solo ou duelo online entre Goku, Naruto, Luffy, Frieren e Jotaro." },
+      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro e Itadori" },
+      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren, Jotaro e Itadori: treino solo ou duelo online com um amigo." },
+      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro e Itadori" },
+      { property: "og:description", content: "Treino solo ou duelo online entre Goku, Naruto, Luffy, Frieren, Jotaro e Itadori." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -88,7 +88,7 @@ export function CharacterPicker({ onPick, onBack, title }: { onPick: (c: Charact
   const hot = "absolute cursor-pointer";
   const page = pageFor(ch);
   const next = nextPagePick(page);
-  const selectionImage = ch === "frieren" ? SCREEN_IMAGES.select_frieren : ch === "naruto" ? SCREEN_IMAGES.select_naruto_new : ch === "goku" ? SCREEN_IMAGES.select_goku_new : ch === "luffy" ? SCREEN_IMAGES.select_luffy : ch === "jotaro" ? SCREEN_IMAGES.select_jotaro : SCREEN_IMAGES.select_new;
+  const selectionImage = ch === "frieren" ? SCREEN_IMAGES.select_frieren : ch === "naruto" ? SCREEN_IMAGES.select_naruto_new : ch === "goku" ? SCREEN_IMAGES.select_goku_new : ch === "luffy" ? SCREEN_IMAGES.select_luffy : ch === "jotaro" ? SCREEN_IMAGES.select_jotaro : ch === "itadori" ? SCREEN_IMAGES.select_itadori : SCREEN_IMAGES.select_new;
   return (
     <Stage>
       <img src={selectionImage} alt={ch ? `Seleção: ${NAMES[ch]} destacado` : "Seleção de personagem"} className="absolute inset-0 h-full w-full select-none" draggable={false} />

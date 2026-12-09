@@ -15,6 +15,7 @@ import {
   ORA_RUSH,
   THE_WORLD,
   jotaroChargeRelease,
+  jotaroDeathKey,
   jotaroStripKey,
   jotaroTarget,
   transitionFrames,
@@ -64,6 +65,8 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
       make(p + ":fall", strip(f, "air", [2, 3]), 7);
       make(p + ":m1a", strip(f, "m1a", four), 13);
       make(p + ":m1b", strip(f, "m1b", four), 12);
+      if (scene.textures.exists(jotaroDeathKey(f)))
+        make(p + ":death", four.map((frame) => ({ key: jotaroDeathKey(f), frame })), 6);
       make(p + ":charge-start", strip(f, "charge", JOTARO_CHARGE.start), 10);
       make(p + ":charge", strip(f, "charge", JOTARO_CHARGE.loop), 8, -1);
       make(p + ":charge-end", strip(f, "charge", JOTARO_CHARGE.end), 12);
@@ -167,9 +170,12 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     this.power.hp = 0;
     this.action = "";
     this.setVelocityX(0);
-    this.anims.stop();
+    // Cai com a arte da forma em que estava; depois volta à base.
+    const fall = `jotaro_${this.form}:death`;
+    if (this.scene.anims.exists(fall)) this.play(fall);
+    else this.anims.stop();
     this.form = "base";
-    this.scene.tweens.add({ targets: this, alpha: 0, delay: 800, duration: 450 });
+    this.scene.tweens.add({ targets: this, alpha: 0, delay: 1100, duration: 450 });
   }
   respawn(x: number, y: number, hp: number) {
     this.power.restore();

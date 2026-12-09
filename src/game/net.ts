@@ -1,11 +1,11 @@
 import { supabase } from '@/integrations/supabase/client';
 
-export type CharacterId = 'goku' | 'naruto' | 'luffy' | 'frieren' | 'jotaro';
+export type CharacterId = 'goku' | 'naruto' | 'luffy' | 'frieren' | 'jotaro' | 'itadori';
 
 /** Mensagens trocadas entre os dois jogadores. */
 export type NetMsg =
   | { t: 'hello'; ch: CharacterId }
-  | { t: 's'; x: number; y: number; tex: string; fr: number | string; flip: boolean; ox: number; oy: number; scale: number; hp: number; en: number; form: string }
+  | { t: 's'; x: number; y: number; tex: string; fr: number | string; flip: boolean; ox: number; oy: number; scale: number; hp: number; hm?: number; en: number; form: string }
   | { t: 'grab'; x: number; y: number }
   | { t: 'release'; damage: number; dir: number }
   | { t: 'hit'; dmg: number; dir: number; knockback?: number }
@@ -14,7 +14,11 @@ export type NetMsg =
   | { t: 'rematch' }
   | { t: 'pick'; ch: CharacterId }
   /** Star Platinum: The World — quem recebe para o próprio lutador e os próprios projéteis por `ms`. */
-  | { t: 'freeze'; ms: number };
+  | { t: 'freeze'; ms: number }
+  /** Expansão de Domínio do Sukuna: quem recebe é puxado para dentro por `ms`. */
+  | { t: 'domain'; ms: number }
+  /** O Sukuna caiu: o domínio fecha antes da hora. */
+  | { t: 'domain-end' };
 
 export interface NetLink {
   isHost: boolean;

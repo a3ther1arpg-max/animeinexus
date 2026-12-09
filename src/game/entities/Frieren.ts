@@ -30,11 +30,16 @@ export const FRIEREN_STRIPS = [
   "awake/m1a",
   "awake/m1b",
   "awake/wake",
+  "staff/idle",
   "staff/m1a",
   "staff/m1b",
   "staff/cast",
   "staff/hold",
   "staff/mana",
+  // Queda ao morrer, uma por forma.
+  "sleepy/death",
+  "awake/death",
+  "staff/death",
 ] as const;
 export const frierenStripKey = (path: string) => "frieren_" + path.replace("/", "_");
 
@@ -126,7 +131,12 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("staff:run", "staff_run", all, 14, -1);
     make("staff:jump", "staff_air", [2, 3, 4], 11);
     make("staff:fall", "staff_air", [5, 6], 9);
-    make("staff:idle", "staff_walk", [0], 1, -1);
+    // Cajado parado: 8 quadros em loop (respiração, cabelo e brilho da gema).
+    make("staff:idle", strip("staff/idle"), [0, 1, 2, 3, 4, 5, 6, 7], 7, -1);
+    // Mortes: sonolenta, desperta e com cajado, cada uma com a sua queda.
+    make("sleepy:death", strip("sleepy/death"), four, 6);
+    make("frieren:death", strip("awake/death"), four, 6);
+    make("staff:death", strip("staff/death"), four, 6);
     make("staff:m1a", strip("staff/m1a"), four, 12);
     make("staff:m1b", strip("staff/m1b"), four, 11);
     make("staff:cast", strip("staff/cast"), four, 9);
@@ -216,13 +226,13 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.power.hp = 0;
     this.action = "";
     this.setVelocityX(0);
-    if (this.form === "staff") this.play("frieren:revert");
-    else this.anims.stop();
+    // Cai com a arte da forma em que estava.
+    this.play(this.form === "staff" ? "staff:death" : this.form === "awake" ? "frieren:death" : "sleepy:death");
     // A morte sempre devolve a Frieren à base sonolenta.
     this.form = "sleepy";
     this.baseForm = "sleepy";
     this.staffPaid = false;
-    this.scene.tweens.add({ targets: this, alpha: 0, delay: 800, duration: 450 });
+    this.scene.tweens.add({ targets: this, alpha: 0, delay: 1100, duration: 450 });
   }
   respawn(x: number, y: number, hp: number) {
     this.power.restore();

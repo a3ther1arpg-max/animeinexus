@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import type { CharacterId } from '../net';
+import { HP_MAX } from '../forms';
 
 /** Interior das barras no painel original (px): [topo esq, topo dir, base esq, base dir], y topo/base. */
 type Bar = { y0: number; y1: number; tl: number; tr: number; bl: number; br: number };
@@ -16,6 +17,12 @@ const GEOMETRY: Record<CharacterId, Geometry> = {
     panelW: 2170, top: 150, fitTexture: true,
     hp: { y0: 325, y1: 374, tl: 433, tr: 2066, bl: 401, br: 2019 },
     en: { y0: 418, y1: 469, tl: 396, tr: 1968, bl: 365, br: 1926 },
+  },
+  // Medido na arte itadori/hud.webp (2172x724), mesmo molde do Jotaro.
+  itadori: {
+    panelW: 2172, top: 150, fitTexture: true,
+    hp: { y0: 324, y1: 373, tl: 433, tr: 2068, bl: 403, br: 2021 },
+    en: { y0: 417, y1: 467, tl: 397, tr: 1971, bl: 367, br: 1929 },
   },
   luffy: {
     panelW: 1920,
@@ -39,6 +46,7 @@ const ENERGY: Partial<Record<CharacterId, { label: string; color: number }>> = {
   naruto: { label: 'CHAKRA', color: 0x2f8cff },
   luffy: { label: 'ENERGIA', color: 0x2f8cff },
   jotaro: { label: 'STAND', color: 0x8a5cff },
+  itadori: { label: 'AMALDIÇOADA', color: 0x3aa0ff },
 };
 
 /** Ajusta as medidas à largura real da textura (para artes entregues em outro tamanho). */
@@ -98,14 +106,15 @@ export class Hud {
     this.g.fillRect(x + (b.tl + 4) * s, y + (b.y0 + 4) * s, (b.tr - b.tl) * p * s * 0.97, (b.y1 - b.y0) * 0.25 * s);
   }
 
-  update(hp: number, energy: number, form: string, delta: number): void {
+  update(hp: number, energy: number, form: string, delta: number, maxHp = HP_MAX): void {
     const geo = this.geo;
     this.g.clear();
     this.fill(geo.hp, 1, 0x10151a);
     this.fill(geo.en, 1, 0x10151a);
     const hpColor = 0x34d84a; // vida sempre verde
-    this.fill(geo.hp, hp / 100, hpColor);
-    let enColor = ENERGY[this.ch]?.color ?? 0x2f8cff; // ki/chakra/mana azuis; Stand roxo
+    this.fill(geo.hp, hp / maxHp, hpColor);
+    // ki/chakra/mana azuis; Stand roxo; Sukuna vermelho
+    let enColor = this.ch === 'itadori' && form === 'sukuna' ? 0xd0202a : ENERGY[this.ch]?.color ?? 0x2f8cff;
     if (this.flash > 0) {
       this.flash -= delta;
       enColor = 0xff4444;
