@@ -43,6 +43,10 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
   guardBreak = (ms: number) => {
     this.stun = Math.max(this.stun, ms);
   };
+  /** Esquiva (E): sai do atordoamento para escapar do combo. */
+  dodgeOut = () => {
+    this.stun = 0;
+  };
   private follow = false;
   private readonly theWorld = new Cooldown();
   get hp() {

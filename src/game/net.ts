@@ -27,6 +27,8 @@ export type NetMsg =
       form: string;
       /** Escudo levantado (0–1 = quanto resta); ausente = sem defesa. */
       gd?: number;
+      /** Esquivando (intangível) neste instante. */
+      dg?: 1;
     }
   | { t: "grab"; to: string; x: number; y: number }
   | { t: "release"; to: string; damage: number; dir: number }

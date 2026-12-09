@@ -18,6 +18,8 @@ const KEYMAP: Record<Action, string[]> = {
   drop: ["S", "DOWN"],
   // F segurado: escudo de defesa na frente do lutador.
   block: ["F"],
+  // E: esquiva intangível (escapa de combo), com recarga.
+  dodge: ["E"],
 };
 
 /** O que um lutador lê para agir: teclado/toque do jogador ou a IA de um bot. */

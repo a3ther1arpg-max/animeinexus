@@ -70,6 +70,10 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
   guardBreak = (ms: number) => {
     this.stun = Math.max(this.stun, ms);
   };
+  /** Esquiva (E): sai do atordoamento para escapar do combo. */
+  dodgeOut = () => {
+    this.stun = 0;
+  };
   private kokusenAt = 0;
   private kokusenPress: number | null = null;
   private kokusenReadyAt = 0;

@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { SCREEN_IMAGES } from "@/game/fighterAssets";
+import { useEffect, useState } from "react";
 import type { CharacterId } from "@/game/net";
 import { NAMES, PAGES, nextPagePick, pageFor, stepRoster } from "@/game/selection";
+import { SELECT_ART, preloadSelectArt } from "./selectArt";
 
 /** Caixa 16:9 que cabe na tela; filhos posicionados em %. */
 export function Stage({ children }: { children: React.ReactNode }) {
@@ -24,28 +24,25 @@ export function CharacterPicker({
   const hot = "absolute cursor-pointer";
   const page = pageFor(ch);
   const next = nextPagePick(page);
-  const selectionImage =
-    ch === "frieren"
-      ? SCREEN_IMAGES.select_frieren
-      : ch === "naruto"
-        ? SCREEN_IMAGES.select_naruto_new
-        : ch === "goku"
-          ? SCREEN_IMAGES.select_goku_new
-          : ch === "luffy"
-            ? SCREEN_IMAGES.select_luffy
-            : ch === "jotaro"
-              ? SCREEN_IMAGES.select_jotaro
-              : ch === "itadori"
-                ? SCREEN_IMAGES.select_itadori
-                : SCREEN_IMAGES.select_new;
+  useEffect(preloadSelectArt, []);
+  const shown = ch ?? "none";
   return (
     <Stage>
-      <img
-        src={selectionImage}
-        alt={ch ? `Seleção: ${NAMES[ch]} destacado` : "Seleção de personagem"}
-        className="absolute inset-0 h-full w-full select-none"
-        draggable={false}
-      />
+      {/* Todas as artes ficam montadas e já decodificadas; só a do destaque aparece (sem piscar). */}
+      {(Object.keys(SELECT_ART) as (keyof typeof SELECT_ART)[]).map((k) => (
+        <img
+          key={k}
+          src={SELECT_ART[k]}
+          alt={
+            k === shown ? (ch ? `Seleção: ${NAMES[ch]} destacado` : "Seleção de personagem") : ""
+          }
+          aria-hidden={k !== shown}
+          decoding="async"
+          fetchPriority={k === shown ? "high" : "low"}
+          className={`absolute inset-0 h-full w-full select-none ${k === shown ? "" : "invisible"}`}
+          draggable={false}
+        />
+      ))}
       {PAGES[page]!.map((c, i) => (
         <button
           key={c}

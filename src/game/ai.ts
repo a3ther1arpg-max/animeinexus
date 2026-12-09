@@ -75,11 +75,84 @@ export interface BotView {
   divergent?: boolean;
   /** Escudo disponível (0–1; 0 = quebrado). */
   guard?: number;
+  /** ms desde o último golpe que levou. */
+  hurtMs?: number;
+  /** Esquiva (E) pronta. */
+  dodgeReady?: boolean;
 }
 export interface FoeView {
   x: number;
   y: number;
+  /** Para não ficar trocando de alvo a cada instante. */
+  id?: string;
+  /** Jogador de verdade (os bots preferem eles a outros bots). */
+  human?: boolean;
 }
+
+/**
+ * Jeito de lutar de cada bot. Cada um sorteia uma personalidade, que aparece no nome.
+ * - aggro: frequência de socos e vontade de ir para cima (1 = normal).
+ * - keepAway: distância que gosta de manter (0 = cola no alvo).
+ * - humanBias: multiplica a distância até jogadores de verdade (menor = foca mais no jogador).
+ * - focusMs: quanto tempo insiste no mesmo alvo.
+ * - block / dodge: vontade de defender (F) e de esquivar (E) no meio de um combo.
+ */
+export interface Personality {
+  label: string;
+  aggro: number;
+  keepAway: number;
+  humanBias: number;
+  focusMs: number;
+  block: number;
+  dodge: number;
+}
+export const PERSONALITIES: readonly Personality[] = [
+  {
+    label: "Agressivo",
+    aggro: 1.45,
+    keepAway: 0,
+    humanBias: 0.7,
+    focusMs: 2500,
+    block: 0.5,
+    dodge: 0.25,
+  },
+  {
+    label: "Cauteloso",
+    aggro: 0.6,
+    keepAway: 240,
+    humanBias: 0.85,
+    focusMs: 3000,
+    block: 1.6,
+    dodge: 0.55,
+  },
+  {
+    label: "Caçador",
+    aggro: 1.15,
+    keepAway: 0,
+    humanBias: 0.4,
+    focusMs: 7000,
+    block: 1,
+    dodge: 0.4,
+  },
+  {
+    label: "Distraído",
+    aggro: 0.9,
+    keepAway: 0,
+    humanBias: 1,
+    focusMs: 900,
+    block: 0.7,
+    dodge: 0.15,
+  },
+  {
+    label: "Equilibrado",
+    aggro: 1,
+    keepAway: 130,
+    humanBias: 0.6,
+    focusMs: 3500,
+    block: 1,
+    dodge: 0.35,
+  },
+];
 /** Chão principal e plataformas (para voltar à arena e não andar para o buraco). */
 export interface StageView {
   x0: number;
@@ -225,10 +298,18 @@ export class BotBrain {
   private shootUntil = 0;
   private retreatUntil = 0;
   private blockUntil = 0;
+  private targetId: string | undefined;
+  private targetUntil = 0;
+  /** Último golpe levado em que já decidiu se esquiva (uma chance por golpe). */
+  private rolledHitAt = -1;
+  readonly personality: Personality;
   constructor(
     private c: BotControls,
     private rng: Rng = Math.random,
+    personality?: Personality,
   ) {
+    this.personality =
+      personality ?? PERSONALITIES[Math.floor(rng() * PERSONALITIES.length)] ?? PERSONALITIES[0]!;
     this.nextForm = 1500 + rng() * 2500;
   }
 
@@ -261,6 +342,19 @@ export class BotBrain {
       this.shootUntil = 0;
       c.hold("shoot", false);
     }
+    // Esquiva (E) no meio do combo: uma chance a cada golpe levado, logo depois do impacto.
+    if (me.hurtMs !== undefined && me.hurtMs < 1200 && me.dodgeReady) {
+      const hitAt = Math.round(now - me.hurtMs);
+      if (Math.abs(hitAt - this.rolledHitAt) > 40) {
+        this.rolledHitAt = hitAt;
+        if (this.rng() < this.personality.dodge) {
+          c.tap("dodge");
+          // Quem gosta de distância aproveita para sair de perto.
+          if (this.personality.keepAway) this.retreatUntil = now + 450;
+          return;
+        }
+      }
+    }
     if (now < this.nextThink) return;
     this.nextThink = now + between(this.rng, BOT.thinkMs);
     c.release();
@@ -268,7 +362,7 @@ export class BotBrain {
       c.hold("charge", true);
       return;
     }
-    const foe = nearest(me, foes);
+    const foe = this.pickFoe(now, me, foes);
     if (!foe) {
       if (kit.charges && me.ground && me.energy < 100) c.hold("charge", true);
       return;
@@ -289,7 +383,8 @@ export class BotBrain {
       }
       this.blockUntil = 0;
     }
-    const blockChance = BOT.blockChance[hpPct < 0.4 ? 1 : 0];
+    const p = this.personality;
+    const blockChance = BOT.blockChance[hpPct < 0.4 ? 1 : 0] * p.block;
     if (
       me.ground &&
       (me.guard ?? 0) > 0.35 &&
@@ -354,10 +449,23 @@ export class BotBrain {
       return;
     }
 
+    // Gosta de distância: com o alvo perto demais, recua (às vezes ainda troca um soco).
+    const edgeBehind =
+      (away === "left" && me.x - 60 < stage.x0) || (away === "right" && me.x + 60 > stage.x1);
+    if (p.keepAway && adx < p.keepAway && !edgeBehind) {
+      const closeEnough = adx <= BOT.punchReach && Math.abs(dy) < 70;
+      if (!closeEnough || this.rng() > p.aggro * 0.6) {
+        c.hold(away, true);
+        if (adx < p.keepAway * 0.5) c.hold("run", true);
+        return;
+      }
+    }
+
     // Não anda para o buraco atrás de ninguém: perto da borda fica parado esperando.
     const edgeAhead =
       (toward === "left" && me.x - 40 < stage.x0) || (toward === "right" && me.x + 40 > stage.x1);
-    if (adx > BOT.punchReach * 0.7 && !(edgeAhead && me.ground)) {
+    const chases = p.aggro >= 1 || this.rng() < p.aggro;
+    if (chases && adx > Math.max(BOT.punchReach * 0.7, p.keepAway) && !(edgeAhead && me.ground)) {
       c.hold(toward, true);
       if (adx > BOT.chaseRunPx) c.hold("run", true);
     }
@@ -371,7 +479,7 @@ export class BotBrain {
       c.hold(toward, true);
       if (now >= this.nextPunch) {
         c.tap("punch");
-        this.nextPunch = now + between(this.rng, BOT.punchCooldownMs);
+        this.nextPunch = now + between(this.rng, BOT.punchCooldownMs) / p.aggro;
       }
       return;
     }
@@ -383,6 +491,23 @@ export class BotBrain {
     }
   }
 
+  /**
+   * Escolhe o alvo: o mais perto, mas jogadores de verdade "parecem" mais perto conforme a
+   * personalidade, e o bot insiste no mesmo alvo por um tempo (sem ficar pulando de um para outro).
+   */
+  private pickFoe(now: number, me: BotView, foes: FoeView[]): FoeView | undefined {
+    const p = this.personality;
+    const score = (f: FoeView) =>
+      Math.hypot(f.x - me.x, (f.y - me.y) * 1.5) * (f.human ? p.humanBias : 1);
+    const best = nearestBy(foes, score);
+    if (!best) return undefined;
+    const cur = this.targetId === undefined ? undefined : foes.find((f) => f.id === this.targetId);
+    if (cur && now < this.targetUntil && score(cur) < score(best) * 2.5 + 60) return cur;
+    this.targetId = best.id;
+    this.targetUntil = now + p.focusMs * (0.6 + 0.8 * this.rng());
+    return best;
+  }
+
   /** Regras extras do Q: o Punho Divergente só liga (não desliga). */
   private wantsSpecial(ch: CharacterId, form: string, me: BotView): boolean {
     if (ch === "itadori" && form === "base") return !me.divergent;
@@ -390,11 +515,11 @@ export class BotBrain {
   }
 }
 
-function nearest(me: { x: number; y: number }, foes: FoeView[]): FoeView | undefined {
+function nearestBy(foes: FoeView[], score: (f: FoeView) => number): FoeView | undefined {
   let best: FoeView | undefined,
     d = Infinity;
   for (const f of foes) {
-    const dd = Math.hypot(f.x - me.x, (f.y - me.y) * 1.5);
+    const dd = score(f);
     if (dd < d) {
       d = dd;
       best = f;

@@ -118,6 +118,37 @@ export function TouchControls({ character }: { character: CharacterId }) {
             />
           </svg>
         </Btn>
+        {/* Esquiva (E no teclado): fica intangível por um instante. */}
+        <Btn action="dodge" label="Esquivar" className={size}>
+          <svg
+            viewBox="0 0 64 64"
+            className="h-full w-full drop-shadow-[0_3px_0_oklch(0.2_0.05_30)]"
+          >
+            <circle
+              cx="32"
+              cy="32"
+              r="30"
+              fill="oklch(0.42 0.1 300 / 0.85)"
+              stroke="oklch(0.88 0.17 90)"
+              strokeWidth="3"
+            />
+            <circle cx="36" cy="24" r="6" fill="white" fillOpacity="0.95" />
+            <path
+              d="M36 31 L33 44 L40 52 M33 44 L26 50 M35 34 L44 38 M35 34 L26 33"
+              stroke="white"
+              strokeWidth="4"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M14 26 H22 M12 34 H20 M14 42 H22"
+              stroke="white"
+              strokeOpacity="0.6"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          </svg>
+        </Btn>
       </div>
       <div style={SAFE_RIGHT} className="absolute grid grid-cols-4 items-end gap-[1.5vmin]">
         <Btn

@@ -5,6 +5,7 @@ import type { CharacterId, PartyGame } from "@/game/net";
 import { TouchControls } from "@/components/game/TouchControls";
 import { MapPicker } from "@/components/game/MapPicker";
 import { CharacterPicker, Stage } from "@/components/game/CharacterPicker";
+import { preloadSelectArt } from "@/components/game/selectArt";
 import { CustomRoom, OnlineMenu, Queue, type RoomSession, type Started } from "@/components/game/Online";
 import { TRAINING_GROUND } from "@/game/maps";
 
@@ -111,7 +112,21 @@ function goImmersive() {
   void el.requestFullscreen?.().then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape")).catch(() => {});
 }
 
+/** Com o menu na tela, baixa em segundo plano as artes da seleção e o código do jogo (Phaser). */
+function useWarmUp() {
+  useEffect(() => {
+    const hasIdle = typeof window.requestIdleCallback === "function";
+    const idle = (cb: () => void) => (hasIdle ? window.requestIdleCallback(cb, { timeout: 1500 }) : window.setTimeout(cb, 600));
+    const id = idle(() => {
+      preloadSelectArt();
+      void import("../game/startGame").catch(() => {});
+    });
+    return () => (hasIdle ? window.cancelIdleCallback(id) : window.clearTimeout(id));
+  }, []);
+}
+
 function Menu({ onPick }: { onPick: (m: Mode) => void }) {
+  useWarmUp();
   const pick = (m: Mode) => { goImmersive(); onPick(m); };
   return (
     <Stage>

@@ -16,6 +16,7 @@ import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { AirJumps, AIR_JUMP_SPEED, TIRED_TINT, tiredVx } from '../airJumps';
 import { BotBrain, BotControls } from '../ai';
 import { GUARD, Guard, blocksFrom } from '../guard';
+import { Dodge, dodgeLook } from '../dodge';
 import { pickHost, survivors, type RosterEntry } from '../lobby';
 import { Naruto } from '../entities/Naruto';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
@@ -144,6 +145,7 @@ class Remote implements Target {
   readonly frozen = new FreezeState();
   /** Escudo levantado do outro lado (0–1), ou undefined. */
   guard: number | undefined;
+  dodging = false;
   private tx = 0;
   private ty = 0;
   constructor(private scene: Phaser.Scene, private link: PartyLink, readonly id: string, readonly ch: CharacterId, readonly name: string, x: number, y: number) {
@@ -168,8 +170,10 @@ class Remote implements Target {
     this.energy = m.en;
     this.form = m.form;
     this.guard = m.gd;
+    this.dodging = m.dg === 1;
   }
   step(delta: number) {
+    dodgeLook(this.sprite, this.dodging);
     if (this.frozen.tick(delta)) this.sprite.clearTint();
     else if (this.frozen.active && !this.sprite.tintFill) this.sprite.setTint(FROZEN_TINT);
     // Entrou/saiu da Expansão de Domínio (área longe do mapa): pula direto, sem rastro.
@@ -196,6 +200,11 @@ class BotFighter implements Target {
   readonly brain: BotBrain;
   readonly air = new AirJumps();
   readonly guard = new Guard();
+  readonly dodge = new Dodge();
+  /** The World de alguém: parado no lugar. */
+  readonly frozen = new FreezeState();
+  /** Quando levou o último golpe (para a IA esquivar no meio do combo). */
+  lastHitAt = -1e9;
   ko = false;
   invulnerable = 0;
   held = false;
@@ -206,7 +215,7 @@ class BotFighter implements Target {
   private tag: Phaser.GameObjects.Text;
   constructor(readonly scene: Phaser.Scene, readonly id: string, readonly ch: CharacterId, readonly name: string, readonly f: Fighter, readonly controls: BotControls) {
     this.brain = new BotBrain(controls);
-    this.tag = nameTag(scene, name, '#ffd27a');
+    this.tag = nameTag(scene, name + ' · ' + this.brain.personality.label, '#ffd27a');
     f.setDepth(4.5);
   }
   get hp() {
@@ -288,6 +297,8 @@ export class GameScene extends Phaser.Scene {
   private air = new AirJumps();
   /** Escudo do meu lutador (F). */
   private guard = new Guard();
+  /** Esquiva do meu lutador (E). */
+  private dodge = new Dodge();
   /** Desenho dos escudos de todos os lutadores (refeito a cada quadro). */
   private shieldG!: Phaser.GameObjects.Graphics;
   private hud!: Hud;
@@ -326,7 +337,7 @@ export class GameScene extends Phaser.Scene {
     this.dummies = [];
     this.remotes = new Map(); this.bots = new Map(); this.panels = []; this.deathsOf = new Map();
     this.roster = data.party?.roster ?? []; this.myId = data.party?.link.me ?? 'me'; this.present = new Set([this.myId]);
-    this.spectating = false; this.air = new AirJumps(); this.guard = new Guard();
+    this.spectating = false; this.air = new AirJumps(); this.guard = new Guard(); this.dodge = new Dodge();
     this.playerFrozen = new FreezeState();
     this.combo = 0; this.lastHitAt = -99999; this.hitstopUntil = 0; this.domain = undefined; this.domainBuilt = false;
     this.ko = false; this.ended = false;
@@ -583,7 +594,11 @@ export class GameScene extends Phaser.Scene {
     }
     f.on('timestop', (ms: number) => {
       this.cfg.party?.link.send({ t: 'freeze', ms, id: bot.id });
-      this.freezePlayer(Math.min(ms, THE_WORLD.maxNetMs));
+      const cap = Math.min(ms, THE_WORLD.maxNetMs);
+      this.freezePlayer(cap);
+      for (const b of this.bots.values()) if (b !== bot && !b.ko) b.frozen.start(cap);
+      for (const r of this.remotes.values()) r.frozen.start(cap);
+      for (const ball of this.remoteBalls.getChildren()) setBodyFrozen(ball, true);
     });
   }
 
@@ -618,15 +633,25 @@ export class GameScene extends Phaser.Scene {
 
   /** Bot apanhou (de mim, de outro aparelho ou de outro bot). */
   private damageBot(bot: BotFighter, dmg: number, dir: number, kb: number): void {
-    if (bot.ko || bot.invulnerable > 0 || this.ended) return;
+    if (bot.ko || bot.invulnerable > 0 || this.ended || bot.dodge.on) return;
     if (bot.f.guardUp && blocksFrom(bot.f.facing, dir)) {
       this.blockHit(bot.f, bot.guard, dmg, dir);
       return;
     }
     bot.controls.resetCombo();
+    bot.lastHitAt = this.time.now;
     const ko = bot.f.takeHit(dmg, dir, kb);
     if (!(bot.f instanceof Itadori)) bot.f.power.ki = Math.min(100, bot.f.power.ki + ENERGY_ON_HIT.taken);
     if (ko) this.knockOutBot(bot);
+  }
+
+  /** Esquiva: sai do atordoamento e fica intangível (o visual é aplicado a cada quadro). */
+  private startDodge(f: Fighter): void {
+    f.dodgeOut();
+    f.guardUp = false;
+    const r = fighterBounds(f.x, f.y);
+    const puff = this.add.ellipse(r.centerX, r.centerY, r.width * 1.3, r.height * 1.05, 0xffffff, 0.35).setDepth(3);
+    this.tweens.add({ targets: puff, scale: 1.5, alpha: 0, duration: 260, onComplete: () => puff.destroy() });
   }
 
   /** Golpe no escudo: gasta o escudo, empurra um pouco; quebrou = tonto. Devolve se quebrou. */
@@ -662,6 +687,14 @@ export class GameScene extends Phaser.Scene {
       g.lineStyle(3, c, 0.9).strokeEllipse(cx, r.centerY, 22, h);
       g.lineStyle(2, 0xffffff, 0.55).strokeEllipse(cx - facing * 3, r.centerY, 10, h * 0.8);
     };
+    dodgeLook(this.player, this.dodge.on);
+    for (const b of this.bots.values()) dodgeLook(b.f, b.dodge.on);
+    // Recarga da esquiva: barrinha embaixo do meu lutador.
+    if (!this.dodge.ready && !this.ko && this.player.visible) {
+      const r = fighterBounds(this.player.x, this.player.y);
+      g.fillStyle(0x000000, 0.5).fillRect(r.centerX - 22, r.bottom + 6, 44, 5);
+      g.fillStyle(0xd9c9ff, 0.95).fillRect(r.centerX - 22, r.bottom + 6, 44 * this.dodge.charge, 5);
+    }
     if (this.player.guardUp && this.player.visible) draw(this.player.x, this.player.y, this.player.facing, this.guard.pct);
     for (const b of this.bots.values()) if (b.f.guardUp && !b.ko) draw(b.f.x, b.f.y, b.f.facing, b.guard.pct);
     for (const r of this.remotes.values()) if (r.guard !== undefined && r.sprite.visible) draw(r.sprite.x, r.sprite.y, r.sprite.flipX ? -1 : 1, r.guard);
@@ -687,7 +720,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.alive(bot.id)) { f.setVisible(false).disableBody(true, true); return; }
       const at = this.spawnFor(bot.id);
       bot.domainUntil = 0; bot.domainBack = undefined; // renasce na arena, fora de qualquer domínio
-      bot.guard.reset();
+      bot.guard.reset(); bot.dodge.reset(); bot.frozen.clear(); setBodyFrozen(f, false); f.anims.resume();
       f.respawn(at.x, at.y - 70, f.power.maxHp);
       bot.invulnerable = 1200;
       bot.ko = false;
@@ -712,16 +745,39 @@ export class GameScene extends Phaser.Scene {
       }
       bot.syncTag();
       bot.invulnerable = Math.max(0, bot.invulnerable - delta);
+      bot.dodge.tick(delta);
+      // The World: parado no lugar (continua apanhando), volta sozinho quando o tempo acaba.
+      if (bot.frozen.active) {
+        if (bot.frozen.tick(delta) || bot.ko) {
+          setBodyFrozen(f, false);
+          f.anims.resume();
+          f.clearTint();
+          bot.controls.resetCombo();
+        } else {
+          setBodyFrozen(f, true);
+          f.anims.pause();
+          if (!f.tintFill) f.setTint(FROZEN_TINT);
+          bot.controls.release();
+          continue;
+        }
+      }
       if (bot.ko || this.ended || bot.held || !f.body) continue;
       const b = f.body as Phaser.Physics.Arcade.Body;
       const ground = b.blocked.down || b.touching.down;
-      const foes = this.botTargets(bot).map((t) => { const r = t.bounds(); return { x: r.centerX, y: r.bottom }; });
+      const foes = this.botTargets(bot).map((t) => {
+        const r = t.bounds();
+        const human = t === this.selfTarget || t instanceof Remote;
+        const id = t === this.selfTarget ? this.myId : t instanceof Remote || t instanceof BotFighter ? t.id : undefined;
+        return { x: r.centerX, y: r.bottom, human, ...(id ? { id } : {}) };
+      });
       bot.brain.think(this.time.now, {
         x: f.x, y: f.y, vy: b.velocity.y, ground, energy: f.energy, airLeft: bot.air.left,
-        ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
+        ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0,
+        hurtMs: this.time.now - bot.lastHitAt, dodgeReady: bot.dodge.ready, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
       },
         foes, { x0: floor.x0, x1: floor.x1, floorY: floor.y, onPlatform: this.onPlatform(f) });
       bot.controls.update();
+      if (bot.controls.pressed('dodge') && bot.domainUntil <= this.time.now && bot.dodge.start()) this.startDodge(f);
       this.tryDrop(f, bot.controls);
       f.wantGuard = bot.controls.down('block') && bot.domainUntil <= this.time.now && (bot.guard.ready || (f.guardUp && bot.guard.broken <= 0 && bot.guard.hp > 0));
       f.update(delta);
@@ -824,7 +880,7 @@ export class GameScene extends Phaser.Scene {
       if (bot && m.t === 'hit') this.damageBot(bot, m.dmg, m.dir, m.knockback ?? 260);
       return;
     }
-    if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed){
+    if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed && !this.dodge.on){
       this.heldMs=1300;
       this.player.disableBody(false,false);
       this.player.setPosition(m.x,m.y);
@@ -846,6 +902,8 @@ export class GameScene extends Phaser.Scene {
     else if (m.t === 'freeze') {
       const caster = m.id ?? from;
       if (caster !== this.myId) this.freezePlayer(Math.min(m.ms, THE_WORLD.maxNetMs));
+      // Bots que eu simulo param também (menos o próprio Jotaro bot que parou o tempo).
+      for (const b of this.bots.values()) if (b.id !== caster && !b.ko) b.frozen.start(Math.min(m.ms, THE_WORLD.maxNetMs));
       for (const r of this.remotes.values()) if (r.id !== caster) r.frozen.start(Math.min(m.ms, THE_WORLD.maxNetMs));
     }
     else if (m.t === 'domain') {
@@ -868,7 +926,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
-    if (this.ko || this.ended || this.invulnerable > 0) return;
+    if (this.ko || this.ended || this.invulnerable > 0 || this.dodge.on) return;
     if (this.player.guardUp && blocksFrom(this.player.facing, dir)) {
       if (this.blockHit(this.player, this.guard, dmg, dir)) this.showHint('Seu escudo quebrou!');
       return;
@@ -936,6 +994,8 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: ring, scale: 30, alpha: 0, duration: 650, ease: 'Cubic.easeOut', onComplete: () => ring.destroy() });
     this.showHint('Star Platinum: The World!');
     for (const d of this.dummies) d.freeze(ms);
+    // Bots (simulados aqui) também param — antes só o desenho dos outros jogadores parava.
+    for (const b of this.bots.values()) if (!b.ko) b.frozen.start(ms);
     if (this.cfg.party) {
       for (const r of this.remotes.values()) r.frozen.start(ms);
       this.cfg.party.link.send({ t: 'freeze', ms, id: this.myId });
@@ -1057,6 +1117,11 @@ export class GameScene extends Phaser.Scene {
     if(this.heldMs>0){ if(delta>=this.heldMs)this.freePlayer(); else this.heldMs-=delta; }
     if (this.playerFrozen.tick(delta)) this.resumePlayer();
     const frozen = this.playerFrozen.active;
+    this.dodge.tick(delta);
+    if (this.controls.pressed('dodge') && !frozen && !this.heldMs && !this.ko && !this.ended && !this.spectating) {
+      if (this.dodge.start()) this.startDodge(this.player);
+      else if (!this.dodge.on) this.showHint('Esquiva em ' + (this.dodge.cooldown / 1000).toFixed(1) + 's');
+    }
     if (frozen && !this.player.tintFill) this.player.setTint(FROZEN_TINT);
     if (!frozen && !this.heldMs && !this.ko && !this.ended) this.tryDrop();
     // F: defesa. Não vale dentro do domínio de outro (acerto garantido).
@@ -1125,6 +1190,7 @@ export class GameScene extends Phaser.Scene {
       const state = (p: Fighter, id?: string): NetMsg => ({
         t: 's', ...(id ? { id } : {}), x: Math.round(p.x), y: Math.round(p.y), tex: p.frame.texture.key, fr: p.frame.name,
         flip: p.flipX, ox: p.originX, oy: p.originY, scale: p.scaleX, hp: p.hp, hm: p.power.maxHp, en: p.energy, form: p.form,
+        ...((p === this.player ? this.dodge : [...this.bots.values()].find((b) => b.f === p)?.dodge)?.on ? { dg: 1 as const } : {}),
         ...(p.guardUp ? { gd: Math.round((p === this.player ? this.guard : [...this.bots.values()].find((b) => b.f === p)?.guard ?? this.guard).pct * 100) / 100 } : {}),
       });
       if (!this.spectating) link.send(state(this.player));

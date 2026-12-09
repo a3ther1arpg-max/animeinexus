@@ -22,15 +22,16 @@ describe("App routing", () => {
 describe("Character selection", () => {
   it("uses the supplied highlight artwork for each fighter", () => {
     const view = render(<CharacterPicker onPick={() => {}} />);
-    const image = view.container.querySelector("img");
+    // Todas as artes ficam montadas; a do destaque é a única visível.
+    const shown = () => view.container.querySelector("img:not(.invisible)");
 
     fireEvent.click(view.getByRole("button", { name: "NARUTO" }));
-    expect(image?.getAttribute("src")).toBe(SCREEN_IMAGES.select_naruto_new);
+    expect(shown()?.getAttribute("src")).toBe(SCREEN_IMAGES.select_naruto_new);
 
     fireEvent.click(view.getByRole("button", { name: "GOKU" }));
-    expect(image?.getAttribute("src")).toBe(SCREEN_IMAGES.select_goku_new);
+    expect(shown()?.getAttribute("src")).toBe(SCREEN_IMAGES.select_goku_new);
 
     fireEvent.click(view.getByRole("button", { name: "LUFFY" }));
-    expect(image?.getAttribute("src")).toBe(SCREEN_IMAGES.select_luffy);
+    expect(shown()?.getAttribute("src")).toBe(SCREEN_IMAGES.select_luffy);
   });
 });

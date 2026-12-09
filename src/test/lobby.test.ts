@@ -17,7 +17,7 @@ import {
 import { MAPS } from "../game/maps";
 import { ROSTER } from "../game/selection";
 import { AIR_JUMPS, AirJumps, TIRED_MAX_VX, tiredVx } from "../game/airJumps";
-import { BotBrain, BotControls } from "../game/ai";
+import { BotBrain, BotControls, PERSONALITIES } from "../game/ai";
 
 describe("Fila aleatória", () => {
   const w = (id: string, joined: number) => ({ id, joined });
@@ -156,12 +156,12 @@ describe("Bot", () => {
 
   it("anda até o inimigo e soca quando chega perto", () => {
     const c = new BotControls();
-    const brain = new BotBrain(c, () => 0.99);
+    const brain = new BotBrain(c, () => 0.99, PERSONALITIES[0]);
     brain.think(1000, me, [{ x: 800, y: 400 }], stage);
     c.update();
     expect(c.down("right")).toBe(true);
     const near = new BotControls();
-    new BotBrain(near, () => 0.99).think(1000, me, [{ x: 550, y: 400 }], stage);
+    new BotBrain(near, () => 0.99, PERSONALITIES[0]).think(1000, me, [{ x: 550, y: 400 }], stage);
     near.update();
     expect(near.pressed("punch")).toBe(true);
   });
