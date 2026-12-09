@@ -25,6 +25,8 @@ export type NetMsg =
       hm?: number;
       en: number;
       form: string;
+      /** Escudo levantado (0–1 = quanto resta); ausente = sem defesa. */
+      gd?: number;
     }
   | { t: "grab"; to: string; x: number; y: number }
   | { t: "release"; to: string; damage: number; dir: number }

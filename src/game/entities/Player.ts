@@ -1,3 +1,4 @@
+import { guardStance, steerDuringAttack } from '../guard';
 import * as Phaser from 'phaser';
 import { FORM_SHEETS } from '../sheets';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, shouldMirrorMovement } from '../spriteOverrides';
@@ -67,6 +68,14 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   private follow = false;
   private dead = false;
   private stun = 0;
+
+  /** Defesa (F): a cena pede, o lutador levanta o escudo quando está livre no chão. */
+  wantGuard = false;
+  guardUp = false;
+  /** Escudo quebrou: fica tonto. */
+  guardBreak = (ms: number) => {
+    this.stun = Math.max(this.stun, ms);
+  };
   get energy(): number {
     return this.power.ki;
   }
@@ -370,6 +379,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   // ---------------------------------------------------------------- loop
   override update(delta: number): void {
+    this.guardUp = false;
     if (this.dead) { this.syncFrameAnchor(); return; }
     const body = this.body as Phaser.Physics.Arcade.Body;
     const onGround = body.blocked.down || body.touching.down;
@@ -404,6 +414,14 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     // --- transformando / destransformando: só espera a animação acabar ---
     if (this.locked) {
       this.setVelocityX(0);
+      this.syncFrameAnchor();
+      return;
+    }
+
+    // --- F: defesa (escudo na frente) ---
+    if (this.wantGuard && onGround && !this.punching && this.shotState === 'idle') {
+      this.guardUp = true;
+      guardStance(this, c, `${this.visualForm}:idle`);
       this.syncFrameAnchor();
       return;
     }
@@ -455,7 +473,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const k = (name: string) => `${form}:${name}`;
 
     if (this.punching) {
-      if (onGround) this.setVelocityX(0);
+      steerDuringAttack(this, c, WALK_SPEED, RUN_SPEED, JUMP_SPEED);
     } else if (this.shotState !== 'idle') {
       // --- atirando: parado, virado para onde olhava ---
       this.setVelocityX(0);

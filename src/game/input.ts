@@ -16,6 +16,8 @@ const KEYMAP: Record<Action, string[]> = {
   restore: ["H"],
   // S / seta para baixo: desce de plataformas flutuantes.
   drop: ["S", "DOWN"],
+  // F segurado: escudo de defesa na frente do lutador.
+  block: ["F"],
 };
 
 /** O que um lutador lê para agir: teclado/toque do jogador ou a IA de um bot. */

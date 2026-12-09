@@ -73,6 +73,8 @@ export interface BotView {
   maxHp?: number;
   /** Itadori: Punho Divergente já ligado. */
   divergent?: boolean;
+  /** Escudo disponível (0–1; 0 = quebrado). */
+  guard?: number;
 }
 export interface FoeView {
   x: number;
@@ -102,6 +104,10 @@ export const BOT = {
   blackFlashChance: 0.55,
   /** Vida baixa: recua para carregar em vez de trocar golpes. */
   lowHpPct: 0.25,
+  /** Quanto tempo segura a defesa (F) quando decide defender. */
+  blockMs: [350, 800],
+  /** Chance de defender com o inimigo colado (vida normal / vida baixa). */
+  blockChance: [0.12, 0.24],
 } as const;
 
 type Rng = () => number;
@@ -218,6 +224,7 @@ export class BotBrain {
   /** Segurando Q (carga do ki) até esta hora. */
   private shootUntil = 0;
   private retreatUntil = 0;
+  private blockUntil = 0;
   constructor(
     private c: BotControls,
     private rng: Rng = Math.random,
@@ -272,6 +279,29 @@ export class BotBrain {
     const toward = dx < 0 ? "left" : "right";
     const away = dx < 0 ? "right" : "left";
     const hpPct = me.hp !== undefined && me.maxHp ? me.hp / me.maxHp : 1;
+
+    // Defesa (F): com o inimigo colado, às vezes levanta o escudo virado para ele.
+    if (this.blockUntil) {
+      if (now < this.blockUntil && adx < 180 && me.ground && (me.guard ?? 0) > 0) {
+        c.hold("block", true);
+        c.hold(toward, true);
+        return;
+      }
+      this.blockUntil = 0;
+    }
+    const blockChance = BOT.blockChance[hpPct < 0.4 ? 1 : 0];
+    if (
+      me.ground &&
+      (me.guard ?? 0) > 0.35 &&
+      adx < 120 &&
+      Math.abs(dy) < 80 &&
+      this.rng() < blockChance
+    ) {
+      this.blockUntil = now + between(this.rng, BOT.blockMs);
+      c.hold("block", true);
+      c.hold(toward, true);
+      return;
+    }
 
     // Vida baixa e sem energia: recua um pouco e carrega (se o personagem carrega).
     if (now < this.retreatUntil) {

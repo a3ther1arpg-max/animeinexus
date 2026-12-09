@@ -1,3 +1,4 @@
+import { guardStance, steerDuringAttack } from "../guard";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
@@ -61,6 +62,14 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
   private chainIdx = -1;
   private lastStrikeAt = -9999;
   private stun = 0;
+
+  /** Defesa (F): a cena pede, o lutador levanta o escudo quando está livre no chão. */
+  wantGuard = false;
+  guardUp = false;
+  /** Escudo quebrou: fica tonto. */
+  guardBreak = (ms: number) => {
+    this.stun = Math.max(this.stun, ms);
+  };
   private kokusenAt = 0;
   private kokusenPress: number | null = null;
   private kokusenReadyAt = 0;
@@ -370,6 +379,7 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
   }
 
   override update(delta: number) {
+    this.guardUp = false;
     this.domain.tick(delta);
     if (this.action === "dead" || this.action === "awaken" || !this.hp) return;
     const c = this.controls,
@@ -400,7 +410,13 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
       return;
     }
     if (this.action) {
-      if (ground && this.action !== "transform") this.setVelocityX(b.velocity.x * 0.85);
+      if (this.action === "strike") steerDuringAttack(this, c, ...ITADORI_SPEED[this.form]);
+      else if (ground && this.action !== "transform") this.setVelocityX(b.velocity.x * 0.85);
+      return;
+    }
+    if (this.wantGuard && ground) {
+      this.guardUp = true;
+      guardStance(this, c, this.prefix + "idle");
       return;
     }
     const dir = Number(c.down("right")) - Number(c.down("left"));

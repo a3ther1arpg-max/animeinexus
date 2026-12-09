@@ -1,3 +1,4 @@
+import { guardStance, steerDuringAttack } from "../guard";
 import * as Phaser from "phaser";
 import type { Controls } from "../input";
 import { PowerState } from "../forms";
@@ -24,6 +25,14 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
   private pending: LuffyForm = "normal";
   private dead = false;
   private stun = 0;
+
+  /** Defesa (F): a cena pede, o lutador levanta o escudo quando está livre no chão. */
+  wantGuard = false;
+  guardUp = false;
+  /** Escudo quebrou: fica tonto. */
+  guardBreak = (ms: number) => {
+    this.stun = Math.max(this.stun, ms);
+  };
   private prefix() {
     return this.form === "normal" ? "luffy" : `luffy_${this.form}`;
   }
@@ -169,6 +178,7 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
     this.setPosition(x, y).setVelocity(0, 0);
   }
   override update(delta: number) {
+    this.guardUp = false;
     if (this.dead) {
       this.syncAnchor();
       return;
@@ -207,7 +217,16 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
       }
     }
     if (this.action !== "none") {
-      this.setVelocityX(0);
+      const m = this.form === "gear" ? 1.25 : 1;
+      if (this.action === "punch" || this.action === "kick")
+        steerDuringAttack(this, c, 160 * m, 320 * m);
+      else this.setVelocityX(0);
+      this.syncAnchor();
+      return;
+    }
+    if (this.wantGuard && ground) {
+      this.guardUp = true;
+      guardStance(this, c, `${this.prefix()}:idle`);
       this.syncAnchor();
       return;
     }

@@ -1,3 +1,4 @@
+import { guardStance, steerDuringAttack } from "../guard";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
@@ -34,6 +35,14 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
   private nextForm: JotaroForm = "base";
   private charging = false;
   private stun = 0;
+
+  /** Defesa (F): a cena pede, o lutador levanta o escudo quando está livre no chão. */
+  wantGuard = false;
+  guardUp = false;
+  /** Escudo quebrou: fica tonto. */
+  guardBreak = (ms: number) => {
+    this.stun = Math.max(this.stun, ms);
+  };
   private follow = false;
   private readonly theWorld = new Cooldown();
   get hp() {
@@ -66,7 +75,11 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
       make(p + ":m1a", strip(f, "m1a", four), 13);
       make(p + ":m1b", strip(f, "m1b", four), 12);
       if (scene.textures.exists(jotaroDeathKey(f)))
-        make(p + ":death", four.map((frame) => ({ key: jotaroDeathKey(f), frame })), 6);
+        make(
+          p + ":death",
+          four.map((frame) => ({ key: jotaroDeathKey(f), frame })),
+          6,
+        );
       make(p + ":charge-start", strip(f, "charge", JOTARO_CHARGE.start), 10);
       make(p + ":charge", strip(f, "charge", JOTARO_CHARGE.loop), 8, -1);
       make(p + ":charge-end", strip(f, "charge", JOTARO_CHARGE.end), 12);
@@ -234,6 +247,7 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
   }
 
   override update(delta: number) {
+    this.guardUp = false;
     this.theWorld.tick(delta);
     if (!this.hp) return;
     const c = this.controls,
@@ -248,7 +262,16 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
       this.stun -= delta;
       return;
     }
-    if (this.action) return;
+    if (this.action) {
+      if (this.action === "strike") steerDuringAttack(this, c, ...JOTARO_SPEED[this.form]);
+      return;
+    }
+    if (this.wantGuard && ground) {
+      this.charging = false;
+      this.guardUp = true;
+      guardStance(this, c, this.prefix + ":idle");
+      return;
+    }
     const dir = Number(c.down("right")) - Number(c.down("left"));
     if (dir) this.facing = dir < 0 ? -1 : 1;
     this.setFlipX(this.facing < 0);

@@ -15,6 +15,7 @@ import { FreezeState, JOTARO_DEATH_PATHS, JOTARO_STRIP_PATHS, THE_WORLD, jotaroS
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { AirJumps, AIR_JUMP_SPEED, TIRED_TINT, tiredVx } from '../airJumps';
 import { BotBrain, BotControls } from '../ai';
+import { GUARD, Guard, blocksFrom } from '../guard';
 import { pickHost, survivors, type RosterEntry } from '../lobby';
 import { Naruto } from '../entities/Naruto';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
@@ -141,6 +142,8 @@ class Remote implements Target {
   form = 'normal';
   /** Tempo parado do outro jogador (só visual aqui; quem congela de fato é o aparelho dele). */
   readonly frozen = new FreezeState();
+  /** Escudo levantado do outro lado (0–1), ou undefined. */
+  guard: number | undefined;
   private tx = 0;
   private ty = 0;
   constructor(private scene: Phaser.Scene, private link: PartyLink, readonly id: string, readonly ch: CharacterId, readonly name: string, x: number, y: number) {
@@ -164,6 +167,7 @@ class Remote implements Target {
     this.maxHp = m.hm ?? 150;
     this.energy = m.en;
     this.form = m.form;
+    this.guard = m.gd;
   }
   step(delta: number) {
     if (this.frozen.tick(delta)) this.sprite.clearTint();
@@ -191,6 +195,7 @@ class Remote implements Target {
 class BotFighter implements Target {
   readonly brain: BotBrain;
   readonly air = new AirJumps();
+  readonly guard = new Guard();
   ko = false;
   invulnerable = 0;
   held = false;
@@ -281,6 +286,10 @@ export class GameScene extends Phaser.Scene {
   /** Lados com parede (mapas sem parede: dá para cair pelo lado). */
   private arenaWalls = { left: true, right: true };
   private air = new AirJumps();
+  /** Escudo do meu lutador (F). */
+  private guard = new Guard();
+  /** Desenho dos escudos de todos os lutadores (refeito a cada quadro). */
+  private shieldG!: Phaser.GameObjects.Graphics;
   private hud!: Hud;
   /** Painéis de vida dos outros lutadores. */
   private panels: { id: string; hud: Hud; lives: Phaser.GameObjects.Text }[] = [];
@@ -317,7 +326,7 @@ export class GameScene extends Phaser.Scene {
     this.dummies = [];
     this.remotes = new Map(); this.bots = new Map(); this.panels = []; this.deathsOf = new Map();
     this.roster = data.party?.roster ?? []; this.myId = data.party?.link.me ?? 'me'; this.present = new Set([this.myId]);
-    this.spectating = false; this.air = new AirJumps();
+    this.spectating = false; this.air = new AirJumps(); this.guard = new Guard();
     this.playerFrozen = new FreezeState();
     this.combo = 0; this.lastHitAt = -99999; this.hitstopUntil = 0; this.domain = undefined; this.domainBuilt = false;
     this.ko = false; this.ended = false;
@@ -447,6 +456,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.stockText = this.add.text(width / 2, 18, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(.5).setDepth(34).setScrollFactor(0);
+    this.shieldG = this.add.graphics().setDepth(6);
     this.events.on('bot-hit', (b: BotFighter, dmg: number, dir: number, kb: number) => this.damageBot(b, dmg, dir, kb));
     const party = this.cfg.party;
     if (party) this.setupParty(party, width);
@@ -609,10 +619,52 @@ export class GameScene extends Phaser.Scene {
   /** Bot apanhou (de mim, de outro aparelho ou de outro bot). */
   private damageBot(bot: BotFighter, dmg: number, dir: number, kb: number): void {
     if (bot.ko || bot.invulnerable > 0 || this.ended) return;
+    if (bot.f.guardUp && blocksFrom(bot.f.facing, dir)) {
+      this.blockHit(bot.f, bot.guard, dmg, dir);
+      return;
+    }
     bot.controls.resetCombo();
     const ko = bot.f.takeHit(dmg, dir, kb);
     if (!(bot.f instanceof Itadori)) bot.f.power.ki = Math.min(100, bot.f.power.ki + ENERGY_ON_HIT.taken);
     if (ko) this.knockOutBot(bot);
+  }
+
+  /** Golpe no escudo: gasta o escudo, empurra um pouco; quebrou = tonto. Devolve se quebrou. */
+  private blockHit(f: Fighter, guard: Guard, dmg: number, dir: number): boolean {
+    const broke = guard.absorb(dmg);
+    f.setVelocityX(Math.sign(dir) * GUARD.pushback);
+    const r = fighterBounds(f.x, f.y);
+    const spark = this.add.circle(r.centerX + f.facing * (r.width / 2 + 10), r.centerY, broke ? 26 : 14, broke ? 0xff5a4a : 0xbfe8ff, 0.9).setDepth(7);
+    this.tweens.add({ targets: spark, scale: broke ? 2.6 : 1.8, alpha: 0, duration: broke ? 380 : 200, onComplete: () => spark.destroy() });
+    if (broke) {
+      f.guardUp = false;
+      f.wantGuard = false;
+      f.guardBreak(GUARD.breakStunMs);
+      const t = this.add.text(f.x, f.y - 130, 'ESCUDO QUEBROU!', { fontFamily: 'monospace', fontSize: '15px', fontStyle: 'bold', color: '#ff6a5a' }).setOrigin(0.5).setStroke('#000', 4).setDepth(40);
+      this.tweens.add({ targets: t, y: t.y - 30, alpha: 0, delay: 500, duration: 500, onComplete: () => t.destroy() });
+      this.cameras.main.shake(140, 0.004);
+    }
+    return broke;
+  }
+
+  /** Escudos na frente de quem está defendendo: azul cheio → vermelho quase quebrando. */
+  private drawShields(): void {
+    const g = this.shieldG;
+    g.clear();
+    const draw = (x: number, y: number, facing: number, pct: number) => {
+      const r = fighterBounds(x, y);
+      const h = r.height * (0.55 + 0.4 * pct);
+      const cx = r.centerX + facing * (r.width / 2 + 10);
+      const color = Phaser.Display.Color.Interpolate.ColorWithColor(
+        Phaser.Display.Color.ValueToColor(0xff4a3a), Phaser.Display.Color.ValueToColor(0x7fd4ff), 100, Math.round(pct * 100));
+      const c = Phaser.Display.Color.GetColor(color.r, color.g, color.b);
+      g.fillStyle(c, 0.32).fillEllipse(cx, r.centerY, 22, h);
+      g.lineStyle(3, c, 0.9).strokeEllipse(cx, r.centerY, 22, h);
+      g.lineStyle(2, 0xffffff, 0.55).strokeEllipse(cx - facing * 3, r.centerY, 10, h * 0.8);
+    };
+    if (this.player.guardUp && this.player.visible) draw(this.player.x, this.player.y, this.player.facing, this.guard.pct);
+    for (const b of this.bots.values()) if (b.f.guardUp && !b.ko) draw(b.f.x, b.f.y, b.f.facing, b.guard.pct);
+    for (const r of this.remotes.values()) if (r.guard !== undefined && r.sprite.visible) draw(r.sprite.x, r.sprite.y, r.sprite.flipX ? -1 : 1, r.guard);
   }
 
   private knockOutBot(bot: BotFighter): void {
@@ -635,6 +687,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.alive(bot.id)) { f.setVisible(false).disableBody(true, true); return; }
       const at = this.spawnFor(bot.id);
       bot.domainUntil = 0; bot.domainBack = undefined; // renasce na arena, fora de qualquer domínio
+      bot.guard.reset();
       f.respawn(at.x, at.y - 70, f.power.maxHp);
       bot.invulnerable = 1200;
       bot.ko = false;
@@ -665,12 +718,14 @@ export class GameScene extends Phaser.Scene {
       const foes = this.botTargets(bot).map((t) => { const r = t.bounds(); return { x: r.centerX, y: r.bottom }; });
       bot.brain.think(this.time.now, {
         x: f.x, y: f.y, vy: b.velocity.y, ground, energy: f.energy, airLeft: bot.air.left,
-        ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
+        ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
       },
         foes, { x0: floor.x0, x1: floor.x1, floorY: floor.y, onPlatform: this.onPlatform(f) });
       bot.controls.update();
       this.tryDrop(f, bot.controls);
+      f.wantGuard = bot.controls.down('block') && bot.domainUntil <= this.time.now && (bot.guard.ready || (f.guardUp && bot.guard.broken <= 0 && bot.guard.hp > 0));
       f.update(delta);
+      bot.guard.tick(delta, f.guardUp);
       this.airControl(f, bot.controls, bot.air);
       const inDomain = bot.domainUntil > this.time.now;
       const [lo, hi] = inDomain ? [DOMAIN.originX, DOMAIN.originX + DOMAIN.width] : this.arenaX;
@@ -814,6 +869,10 @@ export class GameScene extends Phaser.Scene {
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
     if (this.ko || this.ended || this.invulnerable > 0) return;
+    if (this.player.guardUp && blocksFrom(this.player.facing, dir)) {
+      if (this.blockHit(this.player, this.guard, dmg, dir)) this.showHint('Seu escudo quebrou!');
+      return;
+    }
     this.controls.resetCombo(); this.releaseGrab(); this.freePlayer();
     const ko = this.player.takeHit(dmg, dir, knockback);
     // Apanhar também enche um pouco a energia (o Itadori só ganha acertando).
@@ -1000,10 +1059,16 @@ export class GameScene extends Phaser.Scene {
     const frozen = this.playerFrozen.active;
     if (frozen && !this.player.tintFill) this.player.setTint(FROZEN_TINT);
     if (!frozen && !this.heldMs && !this.ko && !this.ended) this.tryDrop();
+    // F: defesa. Não vale dentro do domínio de outro (acerto garantido).
+    const victimOfDomain = !!this.domain && !this.domain.caster;
+    const holdingGuard = this.controls.down('block') && !victimOfDomain && !this.ko && !this.ended;
+    this.player.wantGuard = holdingGuard && (this.guard.ready || (this.player.guardUp && this.guard.broken <= 0 && this.guard.hp > 0));
+    if (this.controls.pressed('block') && this.guard.broken > 0) this.showHint('Escudo quebrado: ' + Math.ceil(this.guard.broken / 1000) + 's');
     if (!frozen && !this.heldMs && !this.spectating && (!this.ended || this.ko)) {
       this.player.update(delta);
       if (!this.ko && !this.ended) this.airControl(this.player, this.controls, this.air);
     }
+    this.guard.tick(delta, this.player.guardUp);
     this.stepBots(delta);
     if (this.ended && !this.ko) this.player.setVelocityX(0);
     if (!frozen && !this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
@@ -1060,11 +1125,13 @@ export class GameScene extends Phaser.Scene {
       const state = (p: Fighter, id?: string): NetMsg => ({
         t: 's', ...(id ? { id } : {}), x: Math.round(p.x), y: Math.round(p.y), tex: p.frame.texture.key, fr: p.frame.name,
         flip: p.flipX, ox: p.originX, oy: p.originY, scale: p.scaleX, hp: p.hp, hm: p.power.maxHp, en: p.energy, form: p.form,
+        ...(p.guardUp ? { gd: Math.round((p === this.player ? this.guard : [...this.bots.values()].find((b) => b.f === p)?.guard ?? this.guard).pct * 100) / 100 } : {}),
       });
       if (!this.spectating) link.send(state(this.player));
       for (const b of this.bots.values()) if (b.f.visible) link.send(state(b.f, b.id));
     }
 
+    this.drawShields();
     this.hud.update(this.player.hp, this.player.energy, this.player.form, delta, this.player.power.maxHp);
     const hearts = (id: string) => '♥'.repeat(remainingLives(this.deathsOf.get(id) ?? 0)) || 'ELIMINADO';
     for (const p of this.panels) {

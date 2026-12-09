@@ -1,3 +1,4 @@
+import { guardStance, steerDuringAttack } from '../guard';
 import * as Phaser from 'phaser';
 import type { Controls } from '../input';
 import { OVERRIDE_ANCHOR } from '../spriteOverrides';
@@ -26,6 +27,14 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
   private action: Action = 'none';
   private hitDone = false;
   private stun = 0;
+
+  /** Defesa (F): a cena pede, o lutador levanta o escudo quando está livre no chão. */
+  wantGuard = false;
+  guardUp = false;
+  /** Escudo quebrou: fica tonto. */
+  guardBreak = (ms: number) => {
+    this.stun = Math.max(this.stun, ms);
+  };
   private chargeIntroDone = false;
   private wasOnGround = false;
   private landTimer = 0;
@@ -216,6 +225,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
   }
 
   override update(delta: number): void {
+    this.guardUp = false;
     if (this.dead) { this.syncAnchor(); return; }
     const body = this.body as Phaser.Physics.Arcade.Body;
     const onGround = body.blocked.down || body.touching.down;
@@ -263,8 +273,17 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
 
     if (this.action !== 'none') {
       const dashing = this.action === 'ras-dash';
+      const m = this.kyubi ? KYUBI_SPEED_MULT : 1;
       if (dashing) this.setVelocityX(this.facing * DASH_SPEED);
+      else if (this.action === 'punch' || this.action === 'combo') steerDuringAttack(this, c, WALK_SPEED * m, RUN_SPEED * m, JUMP_SPEED);
       else if (onGround) this.setVelocityX(0);
+      this.syncAnchor();
+      return;
+    }
+
+    if (this.wantGuard && onGround) {
+      this.guardUp = true;
+      guardStance(this, c, `${this.p}:idle`);
       this.syncAnchor();
       return;
     }

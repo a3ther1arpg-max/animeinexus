@@ -9,8 +9,10 @@ function Btn({
   label,
   className,
   imgClassName = "",
+  children,
 }: {
-  img: string;
+  img?: string;
+  children?: React.ReactNode;
   action: Action;
   label: string;
   className: string;
@@ -33,12 +35,16 @@ function Btn({
       onPointerCancel={set(false)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <img
-        src={img}
-        alt=""
-        draggable={false}
-        className={`h-full w-full object-contain ${imgClassName}`}
-      />
+      {img ? (
+        <img
+          src={img}
+          alt=""
+          draggable={false}
+          className={`h-full w-full object-contain ${imgClassName}`}
+        />
+      ) : (
+        children
+      )}
     </button>
   );
 }
@@ -90,6 +96,28 @@ export function TouchControls({ character }: { character: CharacterId }) {
           className={size}
           imgClassName="rotate-90"
         />
+        {/* Defesa (F no teclado): segurar levanta o escudo. */}
+        <Btn action="block" label="Defender (segurar)" className={size}>
+          <svg
+            viewBox="0 0 64 64"
+            className="h-full w-full drop-shadow-[0_3px_0_oklch(0.2_0.05_30)]"
+          >
+            <circle
+              cx="32"
+              cy="32"
+              r="30"
+              fill="oklch(0.45 0.12 250 / 0.85)"
+              stroke="oklch(0.88 0.17 90)"
+              strokeWidth="3"
+            />
+            <path
+              d="M32 13 L48 19 V31 C48 41 41 48 32 52 C23 48 16 41 16 31 V19 Z"
+              fill="oklch(0.85 0.1 230)"
+              stroke="white"
+              strokeWidth="2.5"
+            />
+          </svg>
+        </Btn>
       </div>
       <div style={SAFE_RIGHT} className="absolute grid grid-cols-4 items-end gap-[1.5vmin]">
         <Btn

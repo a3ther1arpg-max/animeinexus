@@ -1,3 +1,4 @@
+import { guardStance, steerDuringAttack } from "../guard";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
@@ -78,6 +79,14 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
   /** Invocação do cajado já paga nesta ativação (vale até guardar o cajado ou morrer). */
   private staffPaid = false;
   private stun = 0;
+
+  /** Defesa (F): a cena pede, o lutador levanta o escudo quando está livre no chão. */
+  wantGuard = false;
+  guardUp = false;
+  /** Escudo quebrou: fica tonto. */
+  guardBreak = (ms: number) => {
+    this.stun = Math.max(this.stun, ms);
+  };
   private follow = false;
   get hp() {
     return this.power.hp;
@@ -227,7 +236,13 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.action = "";
     this.setVelocityX(0);
     // Cai com a arte da forma em que estava.
-    this.play(this.form === "staff" ? "staff:death" : this.form === "awake" ? "frieren:death" : "sleepy:death");
+    this.play(
+      this.form === "staff"
+        ? "staff:death"
+        : this.form === "awake"
+          ? "frieren:death"
+          : "sleepy:death",
+    );
     // A morte sempre devolve a Frieren à base sonolenta.
     this.form = "sleepy";
     this.baseForm = "sleepy";
@@ -253,6 +268,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.emit("hint", waking ? "Frieren despertou!" : "Frieren ficou com sono...");
   }
   override update(delta: number) {
+    this.guardUp = false;
     if (!this.hp) return;
     const c = this.controls,
       b = this.body as Phaser.Physics.Arcade.Body;
@@ -263,7 +279,16 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
       this.stun -= delta;
       return;
     }
-    if (this.action) return;
+    if (this.action) {
+      if (this.action === "strike") steerDuringAttack(this, c, 160, 320);
+      return;
+    }
+    if (this.wantGuard && ground) {
+      this.charging = false;
+      this.guardUp = true;
+      guardStance(this, c, PREFIX[this.form] + ":idle");
+      return;
+    }
     const dir = Number(c.down("right")) - Number(c.down("left"));
     if (dir) this.facing = dir < 0 ? -1 : 1;
     this.setFlipX(this.facing < 0);
