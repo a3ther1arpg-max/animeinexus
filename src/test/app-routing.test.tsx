@@ -4,7 +4,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { SCREEN_IMAGES } from "@/game/fighterAssets";
-import { CharacterPicker } from "@/routes/index";
+import { CharacterPicker } from "@/components/game/CharacterPicker";
 import { routeTree } from "@/routeTree.gen";
 
 // Match routes without running loaders or rendering: loaders may need a server or

@@ -1,87 +1,114 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+/** Supabase falso: canais com o mesmo nome trocam broadcast e compartilham presença. */
 const transport = vi.hoisted(() => {
-  type Listener = (event: { payload: unknown }) => void;
-  type Channel = { listener?: Listener; removed: boolean; on: ReturnType<typeof vi.fn>; subscribe: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> };
+  type Cb = (arg: { payload?: unknown }) => void;
+  type Channel = {
+    name: string; key: string; removed: boolean;
+    handlers: { type: string; event: string; cb: Cb }[];
+    on: (type: string, filter: { event: string }, cb: Cb) => Channel;
+    subscribe: (cb: (s: string) => void) => Channel;
+    send: (e: { payload: unknown }) => Promise<string>;
+    track: (meta: unknown) => Promise<string>;
+    untrack: () => Promise<string>;
+    presenceState: () => Record<string, unknown[]>;
+  };
   const channels: Channel[] = [];
-  let dropAck = false;
-  const channel = vi.fn(() => {
+  const presence = new Map<string, Map<string, unknown>>();
+  const sync = (name: string) => {
+    for (const c of channels) if (c.name === name && !c.removed) c.handlers.filter((h) => h.type === 'presence').forEach((h) => h.cb({}));
+  };
+  const channel = (name: string, opts: { config: { presence: { key: string } } }) => {
     const c: Channel = {
-      removed: false,
-      on: vi.fn((_type, _filter, cb: Listener) => { c.listener = cb; return c; }),
-      subscribe: vi.fn((cb: (status: string) => void) => { cb('SUBSCRIBED'); return c; }),
-      send: vi.fn((event: { payload: { msg: { t: string } } }) => {
-        if (dropAck && event.payload.msg.t === 'ack') { dropAck = false; return Promise.resolve('ok'); }
-        for (const other of channels) if (other !== c && !other.removed) other.listener?.({ payload: event.payload });
+      name, key: opts.config.presence.key, removed: false, handlers: [],
+      on: (type, filter, cb) => { c.handlers.push({ type, event: filter.event, cb }); return c; },
+      subscribe: (cb) => { queueMicrotask(() => cb('SUBSCRIBED')); return c; },
+      send: (e) => {
+        for (const o of channels) if (o !== c && o.name === name && !o.removed) o.handlers.filter((h) => h.type === 'broadcast').forEach((h) => h.cb({ payload: e.payload }));
         return Promise.resolve('ok');
-      }),
+      },
+      track: (meta) => {
+        if (!presence.has(name)) presence.set(name, new Map());
+        presence.get(name)!.set(c.key, meta);
+        sync(name);
+        return Promise.resolve('ok');
+      },
+      untrack: () => { presence.get(name)?.delete(c.key); sync(name); return Promise.resolve('ok'); },
+      presenceState: () => Object.fromEntries([...(presence.get(name) ?? new Map())].map(([k, m]) => [k, [m]])),
     };
     channels.push(c);
     return c;
-  });
-  return { channels, channel, dropNextAck: () => { dropAck = true; }, reset: () => { channels.length = 0; dropAck = false; } };
+  };
+  return { channels, channel, reset: () => { channels.length = 0; presence.clear(); } };
 });
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   channel: transport.channel,
-  removeChannel: vi.fn((channel: { removed: boolean }) => { channel.removed = true; return Promise.resolve('ok'); }),
+  removeChannel: vi.fn((c: { removed: boolean; untrack: () => void }) => { c.removed = true; return Promise.resolve('ok'); }),
 } }));
 
-import { hostRoom, joinRoom } from '../game/net';
+import { findMatch, joinParty } from '../game/net';
 
-describe('Multiplayer room lifetime', () => {
+describe('Sala online (presença)', () => {
   beforeEach(() => { vi.useFakeTimers(); transport.reset(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('keeps a successful join connected beyond the 15-second room-search timeout', async () => {
-    const host = await hostRoom('ABCDE', 'goku');
-    const join = joinRoom('ABCDE', 'naruto');
-    await vi.advanceTimersByTimeAsync(1000);
-    const [a, b] = await Promise.all([host.link, join.link]);
-    const closed = vi.fn();
-    a.onClose(closed);
-    const received = vi.fn();
-    a.onMessage(received);
-    await vi.advanceTimersByTimeAsync(30000);
-    b.send({ t: 'hit', dmg: 10, dir: 1 });
-    expect(received).toHaveBeenCalledWith({ t: 'hit', dmg: 10, dir: 1 });
-    expect(closed).not.toHaveBeenCalled();
-    expect(transport.channels.every((c) => !c.removed)).toBe(true);
+  it('quem entra vê os outros e recebe mensagens com o remetente', async () => {
+    const a = await joinParty('room-X', { name: 'A', ch: 'goku' });
+    await vi.advanceTimersByTimeAsync(5);
+    const b = await joinParty('room-X', { name: 'B', ch: 'naruto' });
+    expect(a.peers().map((p) => p.name).sort()).toEqual(['A', 'B']);
+    expect(b.peers().find((p) => p.id === a.me)?.ch).toBe('goku');
+    const got = vi.fn();
+    a.onMessage(got);
+    b.send({ t: 'hit', to: a.me, dmg: 10, dir: 1 });
+    expect(got).toHaveBeenCalledWith({ t: 'hit', to: a.me, dmg: 10, dir: 1 }, b.me);
+    const left = vi.fn();
+    a.onPeers(left);
     b.close();
-    b.close();
-    expect(closed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(left).toHaveBeenLastCalledWith([expect.objectContaining({ id: a.me })]);
     a.close();
   });
 
-  it('retries a lost acknowledgment until both players connect', async () => {
-    const host = await hostRoom('ABCDE', 'goku');
-    transport.dropNextAck();
-    const join = joinRoom('ABCDE', 'naruto');
-    await vi.advanceTimersByTimeAsync(2000);
-    const [a, b] = await Promise.all([host.link, join.link]);
-    expect(a.remoteCharacter).toBe('naruto');
-    expect(b.remoteCharacter).toBe('goku');
-    a.close(); b.close();
+  it('a partida reusa o id da fila', async () => {
+    const l = await joinParty('match-Y', { name: 'A' }, 'Y', 'fila-123');
+    expect(l.me).toBe('fila-123');
+    l.close();
+  });
+});
+
+describe('Fila aleatória', () => {
+  beforeEach(() => { vi.useFakeTimers(); transport.reset(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('junta 2 jogadores no 1v1 com o mesmo código', async () => {
+    const a = findMatch('duel', { name: 'A', ch: 'goku' }, () => {});
+    await vi.advanceTimersByTimeAsync(50);
+    const b = findMatch('duel', { name: 'B', ch: 'luffy' }, () => {});
+    await vi.advanceTimersByTimeAsync(2500);
+    const [ra, rb] = await Promise.all([a.result, b.result]);
+    expect(ra.code).toBe(rb.code);
+    expect(ra.ids).toEqual(rb.ids);
+    expect(ra.ids).toHaveLength(2);
+    expect(ra.bots).toBe(0);
   });
 
-  it('rejects and disposes an unsuccessful join after 15 seconds', async () => {
-    const join = joinRoom('ABCDE', 'naruto');
-    const rejection = expect(join.link).rejects.toThrow('Sala não encontrada');
-    await vi.advanceTimersByTimeAsync(15000);
-    await rejection;
-    expect(transport.channels[0]?.removed).toBe(true);
+  it('1v1v1v1 sozinho: depois de 15 s entra com 3 bots', async () => {
+    const status = vi.fn();
+    const a = findMatch('ffa', { name: 'A', ch: 'goku' }, status);
+    await vi.advanceTimersByTimeAsync(16000);
+    const r = await a.result;
+    expect(r.ids).toEqual([r.me]);
+    expect(r.bots).toBe(3);
   });
 
-  it('ignores departures from a third sender and removes close listeners', async () => {
-    const host = await hostRoom('ABCDE', 'goku');
-    const join = joinRoom('ABCDE', 'naruto');
-    await vi.advanceTimersByTimeAsync(1000);
-    const [a, b] = await Promise.all([host.link, join.link]);
-    const closed = vi.fn();
-    const unsubscribe = a.onClose(closed);
-    transport.channels[0]?.listener?.({ payload: { from: 'stranger', msg: { t: 'bye' } } });
-    expect(closed).not.toHaveBeenCalled();
-    unsubscribe(); b.close();
-    expect(closed).not.toHaveBeenCalled(); a.close();
+  it('1v1 sozinho não completa com bot', async () => {
+    const a = findMatch('duel', { name: 'A', ch: 'goku' }, () => {});
+    const done = vi.fn();
+    void a.result.then(done);
+    await vi.advanceTimersByTimeAsync(40000);
+    expect(done).not.toHaveBeenCalled();
+    a.cancel();
   });
 });

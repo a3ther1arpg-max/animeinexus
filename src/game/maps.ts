@@ -367,3 +367,20 @@ export function spawnPoints(map: MapDef): [{ x: number; y: number }, { x: number
     { x: Math.round(xs[1]), y: solidAt(xs[1]) - 8 },
   ];
 }
+
+/**
+ * Nascimento de até 4 lutadores: os dois primeiros nos pontos de sempre (spawnPoints); o 3º e o 4º
+ * no chão principal entre eles, sempre em superfície sólida.
+ */
+export function spawnLayout(map: MapDef, n: number): { x: number; y: number }[] {
+  const [a, b] = spawnPoints(map);
+  if (n <= 2) return [a, b].slice(0, Math.max(1, n));
+  const f = mainFloor(map);
+  const solidAt = (x: number) =>
+    Math.min(...map.ledges.filter((l) => l.kind !== "platform" && x >= l.x0 && x <= l.x1).map((l) => l.y));
+  const extra = [0.42, 0.58].map((k) => {
+    const x = Math.round(f.x0 + (f.x1 - f.x0) * k);
+    return { x, y: solidAt(x) - 8 };
+  });
+  return [a, b, ...extra].slice(0, n);
+}

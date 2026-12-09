@@ -18,8 +18,17 @@ const KEYMAP: Record<Action, string[]> = {
   drop: ["S", "DOWN"],
 };
 
+/** O que um lutador lê para agir: teclado/toque do jogador ou a IA de um bot. */
+export interface Controls {
+  update(): void;
+  down(a: Action): boolean;
+  pressed(a: Action): boolean;
+  nextHit(form: string): boolean;
+  resetCombo(): void;
+}
+
 /** Teclado + toque juntos; `pressed` = apertou neste frame. */
-export class Controls {
+export class KeyboardControls implements Controls {
   private keys: Record<Action, Phaser.Input.Keyboard.Key[]>;
   private prev: Partial<Record<Action, boolean>> = {};
   private now: Partial<Record<Action, boolean>> = {};

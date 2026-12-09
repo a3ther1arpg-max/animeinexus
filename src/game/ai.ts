@@ -1,0 +1,374 @@
+import type { Action } from "./touch";
+import type { Controls } from "./input";
+import type { CharacterId } from "./net";
+
+/**
+ * Bots: substituem quem não apareceu na fila, quem saiu da partida ou ocupam vagas na sala
+ * personalizada. O cérebro só "aperta botões" (BotControls), então cada personagem joga com os
+ * mesmos golpes e regras de um jogador — sem trapaça de dano ou velocidade.
+ */
+export class BotControls implements Controls {
+  private now = new Set<Action>();
+  private prev = new Set<Action>();
+  private held = new Set<Action>();
+  private taps = new Set<Action>();
+  private punch = false;
+  private comboUntil = 0;
+  private comboForm = "";
+
+  update(): void {
+    this.prev = this.now;
+    this.now = new Set([...this.held, ...this.taps]);
+    this.taps.clear();
+  }
+  down(a: Action): boolean {
+    return this.now.has(a);
+  }
+  pressed(a: Action): boolean {
+    if (a === "restore") return false;
+    if (a === "punch") {
+      const p = this.punch;
+      this.punch = false;
+      return p;
+    }
+    return this.now.has(a) && !this.prev.has(a);
+  }
+  nextHit(form: string): boolean {
+    const t = performance.now();
+    const follow = this.comboForm === form && t < this.comboUntil;
+    this.comboForm = form;
+    this.comboUntil = follow ? 0 : t + 1050;
+    return follow;
+  }
+  resetCombo(): void {
+    this.comboUntil = 0;
+  }
+  /** Segura/solta uma tecla até a próxima decisão. */
+  hold(a: Action, on: boolean): void {
+    if (on) this.held.add(a);
+    else this.held.delete(a);
+  }
+  /** Aperta e solta (vale por um quadro). */
+  tap(a: Action): void {
+    if (a === "punch") this.punch = true;
+    else this.taps.add(a);
+  }
+  release(): void {
+    this.held.clear();
+  }
+}
+
+/** O que o bot sabe de si mesmo. */
+export interface BotView {
+  x: number;
+  y: number;
+  vy: number;
+  ground: boolean;
+  energy: number;
+  airLeft: number;
+  /** Personagem e forma atual (para usar os poderes certos). */
+  ch?: CharacterId;
+  form?: string;
+  hp?: number;
+  maxHp?: number;
+  /** Itadori: Punho Divergente já ligado. */
+  divergent?: boolean;
+}
+export interface FoeView {
+  x: number;
+  y: number;
+}
+/** Chão principal e plataformas (para voltar à arena e não andar para o buraco). */
+export interface StageView {
+  x0: number;
+  x1: number;
+  floorY: number;
+  onPlatform: boolean;
+}
+
+/** Números do comportamento (mais altos = bot mais agressivo). */
+export const BOT = {
+  thinkMs: [120, 210],
+  punchReach: 78,
+  punchCooldownMs: [230, 460],
+  chaseRunPx: 240,
+  /** Intervalo entre tentativas de poder (Q). */
+  specialGapMs: [900, 2100],
+  /** Intervalo entre tentativas de transformação. */
+  formGapMs: [2500, 6000],
+  /** Segundo Q do Kokusen: tempo depois do primeiro (janela do Black Flash). */
+  kokusenFollowMs: [150, 215],
+  /** Chance de acertar o tempo do Black Flash. */
+  blackFlashChance: 0.55,
+  /** Vida baixa: recua para carregar em vez de trocar golpes. */
+  lowHpPct: 0.25,
+} as const;
+
+type Rng = () => number;
+const between = (r: Rng, [a, b]: readonly [number, number]) => a + (b - a) * r();
+
+/** Como é o Q numa forma: alcance (px), se segura (carrega e solta) e se precisa estar no chão. */
+interface SpecialMove {
+  min: number;
+  max: number;
+  /** Segura Q por [a, b] ms antes de soltar (ki do Goku). */
+  holdMs?: readonly [number, number];
+  ground?: boolean;
+  /** Energia mínima para tentar (evita apertar sem ter). */
+  energy: number;
+  /** Altura máxima de diferença com o alvo. */
+  dy?: number;
+}
+
+/**
+ * Kit de cada personagem: o Q de cada forma e para qual forma ir (tecla + energia).
+ * Formas "base" são as que o bot tenta deixar para trás.
+ */
+const KITS: Record<
+  CharacterId,
+  {
+    specials: Record<string, SpecialMove>;
+    forms: { from: string; key: "kaioken" | "ssj"; energy: number; hpPct?: number }[];
+    charges: boolean;
+  }
+> = {
+  goku: {
+    specials: {
+      normal: { min: 120, max: 620, holdMs: [250, 900], ground: true, energy: 20 },
+      kaioken: { min: 120, max: 620, holdMs: [250, 700], ground: true, energy: 20 },
+      ssj: { min: 120, max: 680, holdMs: [400, 1100], ground: true, energy: 25 },
+    },
+    forms: [
+      { from: "normal", key: "ssj", energy: 70 },
+      { from: "normal", key: "kaioken", energy: 30, hpPct: 0.65 },
+    ],
+    charges: true,
+  },
+  naruto: {
+    specials: {
+      normal: { min: 0, max: 230, ground: true, energy: 30 },
+      sage: { min: 0, max: 520, ground: true, energy: 30 },
+      kyubi: { min: 0, max: 280, ground: true, energy: 20 },
+    },
+    forms: [
+      { from: "normal", key: "kaioken", energy: 100 },
+      { from: "normal", key: "ssj", energy: 100 },
+    ],
+    charges: true,
+  },
+  luffy: {
+    specials: {
+      normal: { min: 0, max: 240, energy: 20 },
+      haki: { min: 0, max: 260, energy: 20 },
+      gear: { min: 0, max: 300, ground: true, energy: 20 },
+    },
+    forms: [
+      { from: "normal", key: "ssj", energy: 60 },
+      { from: "normal", key: "kaioken", energy: 40 },
+    ],
+    charges: true,
+  },
+  frieren: {
+    specials: {
+      sleepy: { min: 90, max: 640, energy: 15 },
+      awake: { min: 90, max: 680, energy: 15 },
+      staff: { min: 90, max: 720, energy: 20 },
+    },
+    forms: [
+      { from: "sleepy", key: "kaioken", energy: 0 },
+      { from: "awake", key: "ssj", energy: 45 },
+    ],
+    charges: true,
+  },
+  jotaro: {
+    specials: {
+      base: { min: 60, max: 300, energy: 15 },
+      quick: { min: 0, max: 420, energy: 40 },
+      ultimate: { min: 0, max: 170, energy: 25 },
+    },
+    forms: [
+      { from: "base", key: "ssj", energy: 55 },
+      { from: "base", key: "kaioken", energy: 20 },
+    ],
+    charges: true,
+  },
+  itadori: {
+    specials: {
+      base: { min: 0, max: 200, energy: 10 },
+      shibuya: { min: 0, max: 110, energy: 15 },
+      sukuna: { min: 0, max: 340, energy: 40, dy: 160 },
+    },
+    forms: [{ from: "base", key: "kaioken", energy: 30 }],
+    // Energia amaldiçoada só sobe acertando: carregar com C não adianta.
+    charges: false,
+  },
+};
+
+/**
+ * Decide os botões do bot. Chame todo quadro com a visão atual da luta. Usa o kit inteiro do
+ * personagem: golpes, poder (Q) de cada forma, transformações, carregar energia e os pulos no ar.
+ */
+export class BotBrain {
+  private nextThink = 0;
+  private nextPunch = 0;
+  private nextSpecial = 0;
+  private nextForm = 0;
+  private followUpAt = -1;
+  private chargeUntil = 0;
+  /** Segurando Q (carga do ki) até esta hora. */
+  private shootUntil = 0;
+  private retreatUntil = 0;
+  constructor(
+    private c: BotControls,
+    private rng: Rng = Math.random,
+  ) {
+    this.nextForm = 1500 + rng() * 2500;
+  }
+
+  think(now: number, me: BotView, foes: FoeView[], stage: StageView): void {
+    const c = this.c;
+    const ch = me.ch ?? "goku";
+    const kit = KITS[ch];
+    const form = me.form ?? Object.keys(kit.specials)[0]!;
+    if (this.followUpAt > 0 && now >= this.followUpAt) {
+      this.followUpAt = -1;
+      c.tap("shoot"); // Kokusen: segundo Q no impacto
+    }
+    // Fora da arena (ou caindo no buraco): volta para o centro usando os pulos no ar, um por vez,
+    // na descida — para render o máximo de altura.
+    const mid = (stage.x0 + stage.x1) / 2;
+    const off = me.x < stage.x0 - 6 || me.x > stage.x1 + 6 || me.y > stage.floorY + 24;
+    if (off) {
+      this.shootUntil = 0;
+      this.chargeUntil = 0;
+      c.release();
+      c.hold(me.x < mid ? "right" : "left", true);
+      c.hold("run", true);
+      const below = me.y > stage.floorY - 40;
+      if (!me.ground && me.airLeft > 0 && (me.vy > -40 || (below && me.vy > -200))) c.tap("jump");
+      return;
+    }
+    // Carga do ki (Goku): segura Q e solta no tempo escolhido.
+    if (this.shootUntil) {
+      if (now < this.shootUntil) return;
+      this.shootUntil = 0;
+      c.hold("shoot", false);
+    }
+    if (now < this.nextThink) return;
+    this.nextThink = now + between(this.rng, BOT.thinkMs);
+    c.release();
+    if (now < this.chargeUntil) {
+      c.hold("charge", true);
+      return;
+    }
+    const foe = nearest(me, foes);
+    if (!foe) {
+      if (kit.charges && me.ground && me.energy < 100) c.hold("charge", true);
+      return;
+    }
+    const dx = foe.x - me.x,
+      dy = foe.y - me.y,
+      adx = Math.abs(dx);
+    const toward = dx < 0 ? "left" : "right";
+    const away = dx < 0 ? "right" : "left";
+    const hpPct = me.hp !== undefined && me.maxHp ? me.hp / me.maxHp : 1;
+
+    // Vida baixa e sem energia: recua um pouco e carrega (se o personagem carrega).
+    if (now < this.retreatUntil) {
+      const edgeBehind =
+        (away === "left" && me.x - 60 < stage.x0) || (away === "right" && me.x + 60 > stage.x1);
+      if (!edgeBehind) c.hold(away, true);
+      c.hold("run", true);
+      if (me.ground && this.rng() < 0.15) c.hold("jump", true);
+      return;
+    }
+    if (hpPct < BOT.lowHpPct && adx < 220 && me.energy < 30 && this.rng() < 0.12) {
+      this.retreatUntil = now + 500 + this.rng() * 500;
+      return;
+    }
+
+    // Transformação: quando tem energia (e vida, no Kaioken) e o alvo não está colado.
+    if (now >= this.nextForm && me.ground && (adx > 110 || this.rng() < 0.4)) {
+      this.nextForm = now + between(this.rng, BOT.formGapMs);
+      const t = kit.forms.find(
+        (f) => f.from === form && me.energy >= f.energy && hpPct >= (f.hpPct ?? 0),
+      );
+      if (t) {
+        c.tap(t.key);
+        return;
+      }
+    }
+
+    // Poder (Q) da forma atual, no alcance certo.
+    const sp = kit.specials[form];
+    if (
+      sp &&
+      now >= this.nextSpecial &&
+      me.energy >= sp.energy &&
+      adx >= sp.min &&
+      adx <= sp.max &&
+      Math.abs(dy) < (sp.dy ?? 90) &&
+      (!sp.ground || me.ground) &&
+      this.wantsSpecial(ch, form, me)
+    ) {
+      this.nextSpecial = now + between(this.rng, BOT.specialGapMs);
+      c.hold(toward, true); // vira para o alvo
+      if (sp.holdMs) {
+        c.hold("shoot", true);
+        this.shootUntil = now + between(this.rng, sp.holdMs);
+        return;
+      }
+      c.tap("shoot");
+      if (ch === "itadori" && form === "shibuya" && this.rng() < BOT.blackFlashChance)
+        this.followUpAt = now + between(this.rng, BOT.kokusenFollowMs);
+      return;
+    }
+
+    // Não anda para o buraco atrás de ninguém: perto da borda fica parado esperando.
+    const edgeAhead =
+      (toward === "left" && me.x - 40 < stage.x0) || (toward === "right" && me.x + 40 > stage.x1);
+    if (adx > BOT.punchReach * 0.7 && !(edgeAhead && me.ground)) {
+      c.hold(toward, true);
+      if (adx > BOT.chaseRunPx) c.hold("run", true);
+    }
+    // Alvo acima: pula (e usa o pulo no ar na subida seguinte); abaixo numa plataforma: desce com S.
+    if (dy < -70 && adx < 280) {
+      if (me.ground) c.hold("jump", true);
+      else if (me.vy > -80 && me.airLeft > 1 && dy < -110) c.tap("jump");
+    } else if (dy > 80 && me.ground && stage.onPlatform) c.hold("drop", true);
+
+    if (adx <= BOT.punchReach && Math.abs(dy) < 70) {
+      c.hold(toward, true);
+      if (now >= this.nextPunch) {
+        c.tap("punch");
+        this.nextPunch = now + between(this.rng, BOT.punchCooldownMs);
+      }
+      return;
+    }
+    // Longe e com pouca energia: carrega com C (quem carrega).
+    if (kit.charges && me.energy < 35 && adx > 300 && me.ground && this.rng() < 0.35) {
+      this.chargeUntil = now + 600 + this.rng() * 700;
+      c.release();
+      c.hold("charge", true);
+    }
+  }
+
+  /** Regras extras do Q: o Punho Divergente só liga (não desliga). */
+  private wantsSpecial(ch: CharacterId, form: string, me: BotView): boolean {
+    if (ch === "itadori" && form === "base") return !me.divergent;
+    return true;
+  }
+}
+
+function nearest(me: { x: number; y: number }, foes: FoeView[]): FoeView | undefined {
+  let best: FoeView | undefined,
+    d = Infinity;
+  for (const f of foes) {
+    const dd = Math.hypot(f.x - me.x, (f.y - me.y) * 1.5);
+    if (dd < d) {
+      d = dd;
+      best = f;
+    }
+  }
+  return best;
+}

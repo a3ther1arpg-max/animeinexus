@@ -67,6 +67,7 @@ export class Hud {
   private hpText: Phaser.GameObjects.Text;
   private enText: Phaser.GameObjects.Text;
   private geo: Geometry;
+  private panel: Phaser.GameObjects.Image;
   flash = 0;
 
   constructor(scene: Phaser.Scene, private ch: CharacterId, private x: number, private y: number, width: number) {
@@ -75,7 +76,7 @@ export class Hud {
     this.y = y - (geo.top ?? 0) * this.s;
     y = this.y;
     this.g = scene.add.graphics().setDepth(32.5).setScrollFactor(0);
-    scene.add.image(x, y, `hud_${ch}`).setOrigin(0).setScale(this.s).setDepth(32).setScrollFactor(0);
+    this.panel = scene.add.image(x, y, `hud_${ch}`).setOrigin(0).setScale(this.s).setDepth(32).setScrollFactor(0);
     const style = { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold' };
     const label = (b: Bar) =>
       scene.add
@@ -86,6 +87,13 @@ export class Hud {
         .setScrollFactor(0);
     this.hpText = label(geo.hp);
     this.enText = label(geo.en);
+  }
+
+  destroy(): void {
+    this.g.destroy();
+    this.panel.destroy();
+    this.hpText.destroy();
+    this.enText.destroy();
   }
 
   private fill(b: Bar, pct: number, color: number): void {

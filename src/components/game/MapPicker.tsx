@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import { MAPS, TRAINING_GROUND, mapImage, mapThumb } from "@/game/maps";
+import { RANDOM_MAP } from "@/game/lobby";
 
-type Option = { id: string; name: string; full: string; thumb: string };
+type Option = { id: string; name: string; full: string; thumb: string; random?: boolean };
 
 const OPTIONS: Option[] = MAPS.map((m) => ({
   id: m.id,
@@ -10,6 +11,14 @@ const OPTIONS: Option[] = MAPS.map((m) => ({
   full: mapImage(m.id),
   thumb: mapThumb(m.id),
 }));
+/** Online: deixa a roleta decidir (e dá mais chance ao mapa que o outro escolheu). */
+const RANDOM: Option = {
+  id: RANDOM_MAP,
+  name: "Aleatório",
+  full: mapImage(MAPS[0]!.id),
+  thumb: mapThumb(MAPS[0]!.id),
+  random: true,
+};
 const TRAINING: Option = {
   id: TRAINING_GROUND,
   name: "Campo de Treino",
@@ -25,14 +34,19 @@ export function MapPicker({
   onPick,
   onBack,
   training = false,
+  random = false,
+  action = "LUTAR!",
   note,
 }: {
   onPick: (id: string) => void;
   onBack: () => void;
   training?: boolean;
+  /** Primeiro card = Aleatório (multiplayer). */
+  random?: boolean;
+  action?: string;
   note?: string;
 }) {
-  const options = training ? [TRAINING, ...OPTIONS] : OPTIONS;
+  const options = training ? [TRAINING, ...OPTIONS] : random ? [RANDOM, ...OPTIONS] : OPTIONS;
   const [sel, setSel] = useState(options[0]!);
   const index = options.findIndex((o) => o.id === sel.id);
   const step = (d: number) => setSel(options[(index + d + options.length) % options.length]!);
@@ -88,8 +102,13 @@ export function MapPicker({
                 alt=""
                 loading="lazy"
                 draggable={false}
-                className="h-full w-full object-cover"
+                className={`h-full w-full object-cover ${o.random ? "blur-sm brightness-50" : ""}`}
               />
+              {o.random && (
+                <span className="absolute inset-0 flex items-center justify-center font-game text-[6vmin] text-game-gold">
+                  ?
+                </span>
+              )}
               <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/85 to-transparent px-1 pt-3 text-left font-game text-[1.9vmin] leading-tight tracking-wide text-game-gold">
                 {o.name}
               </span>
@@ -101,9 +120,14 @@ export function MapPicker({
             <img
               src={sel.full}
               alt={`Mapa: ${sel.name}`}
-              className="aspect-video w-full object-cover"
+              className={`aspect-video w-full object-cover ${sel.random ? "blur-md brightness-50" : ""}`}
               draggable={false}
             />
+            {sel.random && (
+              <span className="absolute inset-0 flex items-center justify-center font-game text-[14vmin] text-game-gold drop-shadow-[0_4px_0_oklch(0.2_0.05_30)]">
+                ?
+              </span>
+            )}
             <button
               aria-label="Mapa anterior"
               className="game-btn-sm absolute left-1 top-1/2 -translate-y-1/2"
@@ -127,7 +151,7 @@ export function MapPicker({
             {note ? ` · ${note}` : ""}
           </p>
           <button className="game-btn" onClick={() => onPick(sel.id)}>
-            LUTAR!
+            {action}
           </button>
         </div>
       </div>

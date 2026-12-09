@@ -1,153 +1,279 @@
-import { supabase } from '@/integrations/supabase/client';
+import { supabase } from "@/integrations/supabase/client";
+import type { RosterEntry, RoomState, WheelSlice } from "./lobby";
+import { PLAYERS_FOR, decideMatch, queueOrder } from "./lobby";
 
-export type CharacterId = 'goku' | 'naruto' | 'luffy' | 'frieren' | 'jotaro' | 'itadori';
+export type CharacterId = "goku" | "naruto" | "luffy" | "frieren" | "jotaro" | "itadori";
 
-/** Mensagens trocadas entre os dois jogadores. */
+/**
+ * Mensagens da sala. Na luta, `id` diz de qual lutador é (o anfitrião fala pelos bots) e `to`
+ * para quem vai; quem recebe ignora o que não é para ele.
+ */
 export type NetMsg =
-  | { t: 'hello'; ch: CharacterId }
-  | { t: 's'; x: number; y: number; tex: string; fr: number | string; flip: boolean; ox: number; oy: number; scale: number; hp: number; hm?: number; en: number; form: string }
-  | { t: 'grab'; x: number; y: number }
-  | { t: 'release'; damage: number; dir: number }
-  | { t: 'hit'; dmg: number; dir: number; knockback?: number }
-  | { t: 'ball'; x: number; y: number; dir: number; size: number; form: string }
-  | { t: 'death'; deaths: number }
-  | { t: 'rematch' }
-  | { t: 'pick'; ch: CharacterId }
-  /** Star Platinum: The World — quem recebe para o próprio lutador e os próprios projéteis por `ms`. */
-  | { t: 'freeze'; ms: number }
-  /** Expansão de Domínio do Sukuna: quem recebe é puxado para dentro por `ms`. */
-  | { t: 'domain'; ms: number }
+  // ── Luta ──
+  | {
+      t: "s";
+      id?: string;
+      x: number;
+      y: number;
+      tex: string;
+      fr: number | string;
+      flip: boolean;
+      ox: number;
+      oy: number;
+      scale: number;
+      hp: number;
+      hm?: number;
+      en: number;
+      form: string;
+    }
+  | { t: "grab"; to: string; x: number; y: number }
+  | { t: "release"; to: string; damage: number; dir: number }
+  | { t: "hit"; to: string; dmg: number; dir: number; knockback?: number }
+  | { t: "ball"; id?: string; x: number; y: number; dir: number; size: number; form: string }
+  | { t: "death"; id: string; deaths: number }
+  /** Star Platinum: The World — todo mundo menos quem lançou para por `ms`. */
+  | { t: "freeze"; ms: number; id?: string }
+  /** Expansão de Domínio do Sukuna: os lutadores em `to` são puxados para dentro por `ms`. */
+  | { t: "domain"; ms: number; to: string[] }
   /** O Sukuna caiu: o domínio fecha antes da hora. */
-  | { t: 'domain-end' };
+  | { t: "domain-end" }
+  // ── Antes da luta ──
+  /** Fila: o líder fechou a partida com estes jogadores (o resto vira bot). */
+  | { t: "match"; code: string; ids: string[]; bots: number }
+  /** Sala personalizada: estado completo, sempre enviado pelo anfitrião. */
+  | { t: "room"; state: RoomState }
+  | { t: "full"; to: string }
+  | { t: "ready"; on: boolean }
+  | { t: "pick"; ch: CharacterId }
+  | { t: "vote"; map: string }
+  /** Começa: lista de lutadores, mapa sorteado e a roleta para todos verem igual. */
+  | { t: "start"; roster: RosterEntry[]; map: string; wheel?: WheelSlice[]; slice?: number };
 
-export interface NetLink {
-  isHost: boolean;
-  remoteCharacter: CharacterId;
-  /** Mapa da partida: o que o anfitrião escolheu (quem entra recebe no aperto de mão). */
-  map?: string | undefined;
+/** Quem está conectado na sala (presença). */
+export interface Peer {
+  id: string;
+  name: string;
+  joined: number;
+  ch?: CharacterId;
+}
+
+/** Sala na nuvem (websocket do Supabase): mensagens para todos + quem está presente. */
+export interface PartyLink {
+  me: string;
+  code: string;
   send(msg: NetMsg): void;
-  onMessage(cb: (msg: NetMsg) => void): () => void;
-  onClose(cb: () => void): () => void;
+  onMessage(cb: (msg: NetMsg, from: string) => void): () => void;
+  peers(): Peer[];
+  onPeers(cb: (peers: Peer[]) => void): () => void;
+  /** Atualiza o que os outros veem de mim (nome, personagem). */
+  track(meta: Partial<Omit<Peer, "id">>): void;
   close(): void;
 }
 
-type Wire = { from: string; msg: NetMsg | { t: 'hello'; ch: CharacterId; host: boolean; map?: string | undefined } | { t: 'ack'; to: string; ch: CharacterId; host: boolean; map?: string | undefined } | { t: 'bye' } };
+/** Partida pronta para começar (vai para o jogo). */
+export interface PartyGame {
+  link: PartyLink;
+  roster: RosterEntry[];
+}
 
 export function makeRoomCode(): string {
   return Math.random().toString(36).slice(2, 7).toUpperCase();
 }
+const newId = () => Math.random().toString(36).slice(2, 10);
 
-/** Conecta pela nuvem (websocket) — funciona em qualquer rede, sem WebRTC. */
-function connect(code: string, isHost: boolean, ch: CharacterId, map?: string): { link: Promise<NetLink>; cancel: () => void } {
-  const me = Math.random().toString(36).slice(2);
-  const channel = supabase.channel('aetheria-room-' + code.trim().toUpperCase(), {
-    config: { broadcast: { self: false, ack: false } },
+type Wire = { from: string; msg: NetMsg };
+
+/** Entra num canal (sala, fila ou partida). Resolve quando já está presente para os outros. */
+export function joinParty(
+  channel: string,
+  meta: { name: string; ch?: CharacterId },
+  code = channel,
+  id?: string,
+): Promise<PartyLink> {
+  /** Na partida, cada um reusa o id da fila (é o que a lista de lutadores conhece). */
+  const me = id ?? newId();
+  const ch = supabase.channel("aetheria-" + channel, {
+    config: { broadcast: { self: false, ack: false }, presence: { key: me } },
   });
-  const listeners = new Set<(m: NetMsg) => void>();
-  const closers = new Set<() => void>();
+  let mine: Peer = {
+    id: me,
+    name: meta.name,
+    joined: Date.now(),
+    ...(meta.ch ? { ch: meta.ch } : {}),
+  };
+  let list: Peer[] = [mine];
   let closed = false;
-  let resolved = false;
-  let peer: string | undefined;
-  let latestState: Extract<NetMsg, { t: 's' }> | undefined;
-  let rejectPending: ((error: Error) => void) | undefined;
-  let helloTimer: ReturnType<typeof setInterval> | undefined;
-  let joinTimer: ReturnType<typeof setTimeout> | undefined;
-  const raw = (msg: Wire['msg']) => void channel.send({ type: 'broadcast', event: 'm', payload: { from: me, msg } satisfies Wire });
-  const clearTimers = () => {
-    clearInterval(helloTimer);
-    clearTimeout(joinTimer);
-    helloTimer = undefined;
-    joinTimer = undefined;
+  const listeners = new Set<(m: NetMsg, from: string) => void>();
+  const peerListeners = new Set<(p: Peer[]) => void>();
+  const readPeers = () => {
+    const state = ch.presenceState() as Record<string, Array<Partial<Peer>>>;
+    const found: Peer[] = Object.entries(state).flatMap(([key, metas]) => {
+      const m = metas[0];
+      return m
+        ? [
+            {
+              id: key,
+              name: m.name ?? "Jogador",
+              joined: m.joined ?? 0,
+              ...(m.ch ? { ch: m.ch } : {}),
+            },
+          ]
+        : [];
+    });
+    if (!found.some((p) => p.id === me)) found.push(mine);
+    list = found.sort((a, b) => a.joined - b.joined || (a.id < b.id ? -1 : 1));
+    peerListeners.forEach((cb) => cb(list));
   };
-  const dispose = () => {
-    closed = true;
-    clearTimers();
-    listeners.clear();
-    closers.clear();
-    void supabase.removeChannel(channel);
-  };
-  const cancel = () => {
+  const close = () => {
     if (closed) return;
-    if (resolved) raw({ t: 'bye' });
-    else rejectPending?.(new Error('Conexão cancelada'));
-    dispose();
+    closed = true;
+    listeners.clear();
+    peerListeners.clear();
+    void ch.untrack().catch(() => {});
+    void supabase.removeChannel(ch);
   };
-  const link = new Promise<NetLink>((resolve, reject) => {
-    rejectPending = reject;
-    const finish = (remoteCharacter: CharacterId, remoteMap?: string) => {
-      if (resolved || closed) return;
-      resolved = true;
-      clearTimers(); // A successful join must never retain its room-search timeout.
-      resolve({
-        isHost,
-        remoteCharacter,
-        map: isHost ? map : remoteMap,
-        send: (m) => { if (!closed) raw(m); },
-        onMessage: (cb) => {
-          listeners.add(cb);
-          if (latestState) cb(latestState);
-          return () => { listeners.delete(cb); };
-        },
-        onClose: (cb) => {
-          closers.add(cb);
-          return () => { closers.delete(cb); };
-        },
-        close: cancel,
-      });
-    };
-    channel.on('broadcast', { event: 'm' }, ({ payload }) => {
+  return new Promise<PartyLink>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      close();
+      reject(new Error("Falha de conexão"));
+    }, 12000);
+    ch.on("broadcast", { event: "m" }, ({ payload }) => {
       const w = payload as Wire;
-      if (closed || w.from === me || (peer && w.from !== peer)) return;
-      if (w.msg.t === 'hello') {
-        if (!('host' in w.msg) || w.msg.host === isHost) return;
-        peer = w.from;
-        // Keep acknowledging retries after local resolution; never echo hello endlessly.
-        raw({ t: 'ack', to: w.from, ch, host: isHost, map });
-        return;
-      }
-      if (w.msg.t === 'ack') {
-        if (w.msg.to !== me || w.msg.host === isHost) return;
-        peer = w.from;
-        finish(w.msg.ch, w.msg.map);
-        return;
-      }
-      if (!resolved || w.from !== peer) return;
-      if (w.msg.t === 'bye') {
-        const callbacks = [...closers];
-        dispose();
-        callbacks.forEach((cb) => cb());
-        return;
-      }
-      const msg = w.msg;
-      if (msg.t === 's') latestState = msg;
-      listeners.forEach((l) => l(msg));
+      if (closed || w.from === me) return;
+      listeners.forEach((l) => l(w.msg, w.from));
     });
-    channel.subscribe((status) => {
+    ch.on("presence", { event: "sync" }, () => !closed && readPeers());
+    ch.subscribe((status) => {
       if (closed) return;
-      if (status === 'SUBSCRIBED' && !resolved) {
-        clearInterval(helloTimer);
-        raw({ t: 'hello', ch, host: isHost, map });
-        helloTimer = setInterval(() => raw({ t: 'hello', ch, host: isHost, map }), 500);
-      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !resolved) {
-        reject(new Error('Falha de conexão'));
-        dispose();
+      if (status === "SUBSCRIBED") {
+        void ch.track(mine).then(() => {
+          clearTimeout(timer);
+          if (closed) return;
+          resolve({
+            me,
+            code,
+            send: (msg) => {
+              if (!closed)
+                void ch.send({
+                  type: "broadcast",
+                  event: "m",
+                  payload: { from: me, msg } satisfies Wire,
+                });
+            },
+            onMessage: (cb) => {
+              listeners.add(cb);
+              return () => void listeners.delete(cb);
+            },
+            peers: () => list,
+            onPeers: (cb) => {
+              peerListeners.add(cb);
+              return () => void peerListeners.delete(cb);
+            },
+            track: (m) => {
+              mine = { ...mine, ...m };
+              if (!closed) void ch.track(mine);
+            },
+            close,
+          });
+        });
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        clearTimeout(timer);
+        close();
+        reject(new Error("Falha de conexão"));
       }
     });
-    if (!isHost && !resolved && !closed) {
-      joinTimer = setTimeout(() => {
-        reject(new Error('Sala não encontrada'));
-        dispose();
-      }, 15000);
-    }
   });
-  return { link, cancel };
 }
 
-/** Cria a sala e espera o outro jogador entrar. */
-export async function hostRoom(code: string, ch: CharacterId, map?: string): Promise<{ link: Promise<NetLink>; cancel: () => void }> {
-  return connect(code, true, ch, map);
+export interface QueueStatus {
+  waiting: number;
+  need: number;
+  /** Segundos até completar com bots (só o primeiro da fila conta); -1 = sem bots (1v1). */
+  botsIn: number;
 }
 
-export function joinRoom(code: string, ch: CharacterId): { link: Promise<NetLink>; cancel: () => void } {
-  return connect(code, false, ch);
+/**
+ * Fila aleatória (1v1 ou 4 jogadores): quem chegou primeiro é o líder e fecha a partida quando
+ * junta gente suficiente — ou, passados 15 s, com quem tiver (o resto vira bot).
+ */
+export function findMatch(
+  mode: "duel" | "ffa",
+  meta: { name: string; ch: CharacterId },
+  onStatus: (s: QueueStatus) => void,
+): {
+  result: Promise<{ code: string; ids: string[]; bots: number; me: string }>;
+  cancel: () => void;
+} {
+  const need = PLAYERS_FOR[mode];
+  let link: PartyLink | undefined;
+  let tick: ReturnType<typeof setInterval> | undefined;
+  let cancelled = false;
+  let done = false;
+  const stop = () => {
+    clearInterval(tick);
+    link?.close();
+  };
+  const result = new Promise<{ code: string; ids: string[]; bots: number; me: string }>(
+    (resolve, reject) => {
+      const finish = (code: string, ids: string[], bots: number) => {
+        if (done || !link) return;
+        done = true;
+        const me = link.me;
+        clearInterval(tick);
+        // Sai da fila um pouco depois: dá tempo de o aviso de partida chegar a todos.
+        setTimeout(() => link?.close(), 1500);
+        resolve({ code, ids, bots, me });
+      };
+      joinParty("mm-" + mode, meta)
+        .then((l) => {
+          if (cancelled) {
+            l.close();
+            return;
+          }
+          link = l;
+          const since = Date.now();
+          l.onMessage((m) => {
+            if (m.t === "match" && m.ids.includes(l.me)) finish(m.code, m.ids, m.bots);
+          });
+          const check = () => {
+            if (done) return;
+            const peers = l.peers();
+            const order = queueOrder(peers);
+            const leader = order[0];
+            const mine = peers.find((p) => p.id === l.me);
+            onStatus({
+              waiting: Math.min(peers.length, need),
+              need,
+              botsIn:
+                mode === "duel"
+                  ? -1
+                  : leader && mine
+                    ? Math.max(0, Math.ceil((leader.joined + 15000 - Date.now()) / 1000))
+                    : 15,
+            });
+            // Só o líder decide, e só depois de a presença assentar (evita dois líderes no começo).
+            if (leader?.id !== l.me || Date.now() - since < 1500) return;
+            const d = decideMatch(order, need, Date.now(), mode === "ffa");
+            if (!d) return;
+            const code = makeRoomCode();
+            const msg: NetMsg = { t: "match", code, ids: d.ids, bots: d.bots };
+            l.send(msg);
+            setTimeout(() => l.send(msg), 300);
+            setTimeout(() => l.send(msg), 900);
+            finish(code, d.ids, d.bots);
+          };
+          l.onPeers(check);
+          tick = setInterval(check, 400);
+          check();
+        })
+        .catch(reject);
+    },
+  );
+  return {
+    result,
+    cancel: () => {
+      cancelled = true;
+      stop();
+    },
+  };
 }

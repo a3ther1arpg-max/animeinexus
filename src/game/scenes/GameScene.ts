@@ -13,26 +13,54 @@ import { DIVERGENT, DOMAIN, ITADORI_IMAGES, ITADORI_SHEETS, SLASH, divergentExtr
 import { COMBO_GAP_MS, DUMMY_HP, ENERGY_ON_HIT, hitstopMs, outgoingDamage } from '../balance';
 import { FreezeState, JOTARO_DEATH_PATHS, JOTARO_STRIP_PATHS, THE_WORLD, jotaroStripKey } from '../jotaroRules';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
+import { AirJumps, AIR_JUMP_SPEED, TIRED_TINT, tiredVx } from '../airJumps';
+import { BotBrain, BotControls } from '../ai';
+import { pickHost, survivors, type RosterEntry } from '../lobby';
 import { Naruto } from '../entities/Naruto';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
-import { Controls } from '../input';
+import { KeyboardControls, type Controls } from '../input';
 import { Hud } from '../ui/Hud';
-import type { CharacterId, NetLink, NetMsg } from '../net';
+import type { CharacterId, NetMsg, PartyGame, PartyLink, Peer } from '../net';
 import { spriteSizeCorrection, worldBoundsCollision } from '../spriteGeometry';
-import { ARENA_H, ARENA_W, DEFAULT_GRAVITY, findMap, mapImage, resolveMap, spawnPoints, type MapDef } from '../maps';
+import { ARENA_H, ARENA_W, DEFAULT_GRAVITY, findMap, mainFloor, mapImage, resolveMap, spawnLayout, type MapDef } from '../maps';
 
 export interface GameConfig {
   mode: 'single' | 'multi';
   character: CharacterId;
-  net?: NetLink;
+  /** Partida online: sala + lista de lutadores (jogadores e bots). */
+  party?: PartyGame;
   /** Id do mapa (src/game/maps.ts). Online vale o do anfitrião; no treino, vazio = campo de treino. */
   map?: string;
 }
 
 type Fighter = Player | Naruto | Luffy | Frieren | Jotaro | Itadori;
 interface Target {
+  hp: number;
   bounds(): Phaser.Geom.Rectangle;
   hit(dmg: number, dir: number, knockback?: number): void;
+}
+
+/** Monta o lutador de qualquer personagem (jogador ou bot). */
+function makeFighter(scene: Phaser.Scene, ch: CharacterId, x: number, y: number, controls: Controls): Fighter {
+  const C = ch === 'itadori' ? Itadori : ch === 'jotaro' ? Jotaro : ch === 'frieren' ? Frieren : ch === 'naruto' ? Naruto : ch === 'luffy' ? Luffy : Player;
+  return new C(scene, x, y, controls);
+}
+/** Textura inicial de um lutador visto pela rede (até chegar o primeiro estado). */
+function idleTexture(ch: CharacterId): string {
+  return ch === 'frieren' ? frierenStripKey('sleepy/idle') : ch === 'jotaro' ? jotaroStripKey('base', 'idle') : ch === 'itadori' ? itadoriKey('base', 'idle') : ch === 'naruto' ? 'naruto_idle' : ch === 'luffy' ? 'luffy_idle' : 'movement_walk';
+}
+/** Retângulo de corpo de um lutador (pés no y). */
+function fighterBounds(x: number, y: number): Phaser.Geom.Rectangle {
+  const w = 55 * SCALE, h = 180 * SCALE;
+  return new Phaser.Geom.Rectangle(x - w / 2, y - h, w, h);
+}
+/** Nome sobre a cabeça (online). */
+function nameTag(scene: Phaser.Scene, text: string, color: string): Phaser.GameObjects.Text {
+  return scene.add.text(0, 0, text, { fontFamily: 'monospace', fontSize: '12px', fontStyle: 'bold', color }).setOrigin(0.5, 1).setShadow(1, 1, '#000', 2).setDepth(21);
+}
+/** Dano de um projétil pelo tipo (igual para jogador e bot). */
+function ballDamage(form: string, size: number): number {
+  return form === 'dismantle' ? SLASH.dmg : form === 'magic' ? Math.round(size * 14) : form === 'zoltraak' ? Math.round(size * 16) : form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId);
 }
 
 const GROUND_HEIGHT = 90;
@@ -103,9 +131,10 @@ class Dummy implements Target {
   }
 }
 
-/** O outro jogador (multiplayer): só desenha o que chega pela rede. */
+/** Outro lutador da sala (jogador ou bot de outro aparelho): só desenha o que chega pela rede. */
 class Remote implements Target {
   sprite: Phaser.GameObjects.Sprite;
+  private tag: Phaser.GameObjects.Text;
   hp = 150;
   maxHp = 150;
   energy = 0;
@@ -114,11 +143,16 @@ class Remote implements Target {
   readonly frozen = new FreezeState();
   private tx = 0;
   private ty = 0;
-  constructor(private scene: Phaser.Scene, private net: NetLink, x: number, y: number) {
-    this.sprite = scene.add.sprite(x, y, net.remoteCharacter === 'frieren' ? frierenStripKey('sleepy/idle') : net.remoteCharacter === 'jotaro' ? jotaroStripKey('base', 'idle') : net.remoteCharacter === 'itadori' ? itadoriKey('base', 'idle') : net.remoteCharacter === 'naruto' ? 'naruto_idle' : net.remoteCharacter === 'luffy' ? 'luffy_idle' : 'movement_walk', 0).setScale(SCALE).setDepth(4);
+  constructor(private scene: Phaser.Scene, private link: PartyLink, readonly id: string, readonly ch: CharacterId, readonly name: string, x: number, y: number) {
+    this.sprite = scene.add.sprite(x, y, idleTexture(ch), 0).setScale(SCALE).setDepth(4);
     this.sprite.setOrigin(0.5, OVERRIDE_ANCHOR.feetY / OVERRIDE_ANCHOR.h);
+    this.tag = nameTag(scene, name, '#ff9b9b');
     this.tx = x;
     this.ty = y;
+  }
+  destroy() {
+    this.sprite.destroy();
+    this.tag.destroy();
   }
   apply(m: Extract<NetMsg, { t: 's' }>) {
     this.tx = m.x;
@@ -138,15 +172,56 @@ class Remote implements Target {
     if (Math.abs(this.tx - this.sprite.x) > 1500) this.sprite.setPosition(this.tx, this.ty);
     this.sprite.x += (this.tx - this.sprite.x) * 0.45;
     this.sprite.y += (this.ty - this.sprite.y) * 0.45;
+    this.tag.setPosition(this.sprite.x, this.sprite.y - 108).setVisible(this.sprite.visible && this.sprite.alpha > 0.2);
   }
   bounds() {
-    const w = 55 * SCALE, h = 180 * SCALE;
-    return new Phaser.Geom.Rectangle(this.sprite.x - w / 2, this.sprite.y - h, w, h);
+    return fighterBounds(this.sprite.x, this.sprite.y);
   }
   hit(dmg: number, dir: number, knockback = 260) {
-    this.net.send({ t: 'hit', dmg, dir, knockback });
+    this.link.send({ t: 'hit', to: this.id, dmg, dir, knockback });
     this.sprite.setTintFill(0xffffff);
     this.scene.time.delayedCall(70, () => this.sprite.clearTint());
+  }
+}
+
+/**
+ * Bot controlado por IA neste aparelho (só no anfitrião): um lutador de verdade, com os golpes do
+ * personagem, que aperta botões pelo BotBrain. Também assume quem sai no meio da partida.
+ */
+class BotFighter implements Target {
+  readonly brain: BotBrain;
+  readonly air = new AirJumps();
+  ko = false;
+  invulnerable = 0;
+  held = false;
+  /** Dentro de um domínio até esta hora (fica preso no domo, não na arena). */
+  domainUntil = 0;
+  /** Onde estava antes de ser puxado (volta para cá quando o domínio acaba). */
+  domainBack: { x: number; y: number } | undefined = undefined;
+  private tag: Phaser.GameObjects.Text;
+  constructor(readonly scene: Phaser.Scene, readonly id: string, readonly ch: CharacterId, readonly name: string, readonly f: Fighter, readonly controls: BotControls) {
+    this.brain = new BotBrain(controls);
+    this.tag = nameTag(scene, name, '#ffd27a');
+    f.setDepth(4.5);
+  }
+  get hp() {
+    return this.f.hp;
+  }
+  get sprite() {
+    return this.f as Phaser.Physics.Arcade.Sprite;
+  }
+  bounds() {
+    return fighterBounds(this.f.x, this.f.y);
+  }
+  hit(dmg: number, dir: number, knockback = 260) {
+    this.scene.events.emit('bot-hit', this, dmg, dir, knockback);
+  }
+  syncTag() {
+    this.tag.setPosition(this.f.x, this.f.y - 108).setVisible(this.f.visible && this.f.alpha > 0.2);
+  }
+  destroy() {
+    this.tag.destroy();
+    this.f.destroy();
   }
 }
 
@@ -178,7 +253,7 @@ interface DomainState {
 
 export class GameScene extends Phaser.Scene {
   private cfg!: GameConfig;
-  private grabbed: Dummy | Remote | undefined;
+  private grabbed: Target | undefined;
   private heldMs = 0;
   private controls!: Controls;
   private player!: Fighter;
@@ -189,24 +264,35 @@ export class GameScene extends Phaser.Scene {
   private dummies: Dummy[] = [];
   /** Mapa da partida (undefined = campo de treino original). */
   private map: MapDef | undefined;
-  /** S: até quando o lutador atravessa plataformas flutuantes para descer. */
-  private dropUntil = 0;
-  private remote: Remote | undefined;
+  /** Lutadores dos outros aparelhos, pelo id. */
+  private remotes = new Map<string, Remote>();
+  /** Bots que este aparelho controla (só o anfitrião tem). */
+  private bots = new Map<string, BotFighter>();
+  private botBalls!: Phaser.Physics.Arcade.Group;
+  private roster: RosterEntry[] = [];
+  private myId = 'me';
+  private present = new Set<string>();
+  /** Vidas: mortes de cada lutador (id). */
+  private deathsOf = new Map<string, number>();
+  /** Fui eliminado: assisto o resto da partida. */
+  private spectating = false;
+  /** Paredes da arena para os bots (eles não usam os limites do mundo, que mudam no domínio). */
+  private arenaX: [number, number] = [0, ARENA_W];
+  /** Lados com parede (mapas sem parede: dá para cair pelo lado). */
+  private arenaWalls = { left: true, right: true };
+  private air = new AirJumps();
   private hud!: Hud;
-  private enemyHud?: Hud;
+  /** Painéis de vida dos outros lutadores. */
+  private panels: { id: string; hud: Hud; lives: Phaser.GameObjects.Text }[] = [];
+  private myLives?: Phaser.GameObjects.Text;
   private hintText!: Phaser.GameObjects.Text;
   private formText!: Phaser.GameObjects.Text;
   private hintTime = 0;
   private sendTimer = 0;
   private ko = false;
-  private deaths = 0;
-  private enemyDeaths = 0;
   private ended = false;
   private invulnerable = 0;
-  private ownPick: CharacterId | undefined;
-  private otherPick: CharacterId | undefined;
   private stockText!: Phaser.GameObjects.Text;
-  private offNet?: () => void;
   /** Margem extra de cada lado quando a tela é mais larga que 16:9 (arena fica centralizada). */
   private ox = 0;
   /** The World: tempo parado do MEU lutador (fui congelado pelo Jotaro do outro jogador). */
@@ -229,10 +315,12 @@ export class GameScene extends Phaser.Scene {
     this.grabbed = undefined; this.heldMs = this.invulnerable = 0;
     this.solids = [];
     this.dummies = [];
-    this.remote = undefined;
+    this.remotes = new Map(); this.bots = new Map(); this.panels = []; this.deathsOf = new Map();
+    this.roster = data.party?.roster ?? []; this.myId = data.party?.link.me ?? 'me'; this.present = new Set([this.myId]);
+    this.spectating = false; this.air = new AirJumps();
     this.playerFrozen = new FreezeState();
     this.combo = 0; this.lastHitAt = -99999; this.hitstopUntil = 0; this.domain = undefined; this.domainBuilt = false;
-    this.ko = false; this.deaths = 0; this.enemyDeaths = 0; this.ended = false; this.ownPick = undefined; this.otherPick = undefined;
+    this.ko = false; this.ended = false;
   }
 
   preload(): void {
@@ -282,7 +370,7 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     const { width, height } = this.scale;
-    this.controls = new Controls(this,this.cfg.mode==='single');
+    this.controls = new KeyboardControls(this, this.cfg.mode === 'single');
     Frieren.createAnimations(this);
     Player.createAnimations(this);
     Naruto.createAnimations(this);
@@ -301,20 +389,18 @@ export class GameScene extends Phaser.Scene {
       this.buildMap(this.map);
     } else this.buildTrainingGround();
 
-    const C = this.cfg.character === 'itadori' ? Itadori : this.cfg.character === 'jotaro' ? Jotaro : this.cfg.character === 'frieren' ? Frieren : this.cfg.character === 'naruto' ? Naruto : this.cfg.character === 'luffy' ? Luffy : Player;
-    this.player = new C(this, this.spawn.x, this.spawn.y, this.controls);
+    this.player = makeFighter(this, this.cfg.character, this.spawn.x, this.spawn.y, this.controls);
     this.player.setDepth(5);
-    // Plataformas flutuantes deixam de segurar o lutador enquanto ele desce com S.
-    const holds = (_p: unknown, s: unknown) => !((s as Phaser.GameObjects.GameObject).getData('oneWay') && this.time.now < this.dropUntil);
-    for (const s of this.solids) this.physics.add.collider(this.player, s, undefined, holds);
+    this.addSolidColliders(this.player);
     this.physics.world.setBoundsCollision(...worldBoundsCollision(this.cfg.mode, this.map));
 
     this.kiBalls = this.physics.add.group({ allowGravity: false });
     this.remoteBalls = this.physics.add.group({ allowGravity: false });
+    this.botBalls = this.physics.add.group({ allowGravity: false });
 
     this.player.on('fire', (x: number, y: number, dir: 1 | -1, size: number, form: string) => {
-      this.spawnKiBall(this.kiBalls, x, y, dir, size, form).setData('dmg', form === 'dismantle' ? SLASH.dmg : form === 'magic' ? Math.round(size*14) : form === 'zoltraak' ? Math.round(size*16) : form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId));
-      this.cfg.net?.send({ t: 'ball', x, y, dir, size, form });
+      this.spawnKiBall(this.kiBalls, x, y, dir, size, form).setData('dmg', ballDamage(form, size));
+      this.cfg.party?.link.send({ t: 'ball', x, y, dir, size, form });
     });
     this.player.on('grab',()=>this.grab());
     this.player.on('headbutt',()=>this.releaseGrab(18));
@@ -361,21 +447,278 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.stockText = this.add.text(width / 2, 18, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(.5).setDepth(34).setScrollFactor(0);
-    const pick = (ch: CharacterId) => { this.ownPick = ch; this.cfg.net?.send({ t: 'pick', ch }); this.tryRematch(); };
-    this.game.events.on('rematch-pick', pick);
-    this.events.once('shutdown', () => this.game.events.off('rematch-pick', pick));
-    const net = this.cfg.net;
-    if (net) {
-      const [hostSpawn, guestSpawn] = spawnPoints(this.map ?? resolveMap(undefined));
-      const other = net.isHost ? guestSpawn : hostSpawn;
-      this.remote = new Remote(this, net, other.x, other.y);
-      this.enemyHud = new Hud(this, net.remoteCharacter, width - 348, 6, 340);
-      this.offNet = net.onMessage((m) => this.onNet(m));
-      const offClose = net.onClose(() => this.showHint('O outro jogador saiu da sala'));
-      const cleanup = () => { this.offNet?.(); offClose(); };
-      this.events.once('shutdown', cleanup);
-      this.events.once('destroy', cleanup);
+    this.events.on('bot-hit', (b: BotFighter, dmg: number, dir: number, kb: number) => this.damageBot(b, dmg, dir, kb));
+    const party = this.cfg.party;
+    if (party) this.setupParty(party, width);
+  }
+
+  /** Colisão com o chão/plataformas; cada lutador desce das plataformas com S por conta própria. */
+  private addSolidColliders(obj: Phaser.Physics.Arcade.Sprite): void {
+    const holds = (p: unknown, s: unknown) =>
+      !((s as Phaser.GameObjects.GameObject).getData('oneWay') && this.time.now < (((p as Phaser.GameObjects.GameObject).getData('dropUntil') as number | undefined) ?? 0));
+    for (const s of this.solids) this.physics.add.collider(obj, s, undefined, holds);
+  }
+
+  // ── Partida online (2 a 4 lutadores) ───────────────────────────────────────
+
+  private setupParty(party: PartyGame, width: number): void {
+    const link = party.link;
+    const wb = this.physics.world.bounds;
+    this.arenaX = [wb.x, wb.right];
+    this.arenaWalls = { left: this.physics.world.checkCollision.left, right: this.physics.world.checkCollision.right };
+    // Painéis: 1v1 = um de cada lado (como antes); 3–4 lutadores = faixa de painéis menores.
+    const many = this.roster.length > 2;
+    const w = many ? Math.min(232, (width - 16) / this.roster.length - 8) : 340;
+    if (many) { this.hud.destroy(); this.hud = new Hud(this, this.cfg.character, 8, 6, w); }
+    const label = (x: number) => this.add.text(x + w / 2, many ? 54 : 74, '', { fontFamily: 'monospace', fontSize: '13px', fontStyle: 'bold', color: '#ffffff' }).setOrigin(0.5, 0).setShadow(1, 1, '#000', 2).setDepth(34).setScrollFactor(0);
+    this.myLives = label(8);
+    let k = 1;
+    for (const r of this.roster) {
+      if (r.id === this.myId) continue;
+      const x = many ? 8 + k++ * (w + 8) : width - 348;
+      this.panels.push({ id: r.id, hud: new Hud(this, r.ch, x, 6, w), lives: label(x) });
+      const at = this.spawnFor(r.id);
+      this.remotes.set(r.id, new Remote(this, link, r.id, r.ch, r.name, at.x, at.y));
     }
+    this.spawn = this.spawnFor(this.myId);
+    (this.player.body as Phaser.Physics.Arcade.Body).reset(this.spawn.x, this.spawn.y);
+    const offMsg = link.onMessage((m, from) => this.onNet(m, from));
+    const offPeers = link.onPeers((peers) => this.onPeers(peers));
+    this.onPeers(link.peers());
+    const cleanup = () => { offMsg(); offPeers(); };
+    this.events.once('shutdown', cleanup);
+    this.events.once('destroy', cleanup);
+  }
+
+  /** Quem está na sala mudou: o anfitrião assume bots e quem saiu (com o mesmo id, vira IA). */
+  private onPeers(peers: Peer[]): void {
+    const before = this.present;
+    this.present = new Set(peers.map((p) => p.id));
+    for (const id of before) {
+      if (this.present.has(id) || id === this.myId) continue;
+      const r = this.roster.find((x) => x.id === id);
+      if (r && this.alive(id)) this.showHint(r.name + ' saiu — a IA assumiu o lutador');
+    }
+    if (pickHost(this.roster, this.present) !== this.myId || this.ended) return;
+    for (const r of this.roster) {
+      if (r.id === this.myId || this.bots.has(r.id) || !this.alive(r.id)) continue;
+      if (!r.bot && this.present.has(r.id)) continue;
+      this.adoptBot(r);
+    }
+  }
+
+  private alive(id: string): boolean {
+    return (this.deathsOf.get(id) ?? 0) < MATCH_DEATH_LIMIT;
+  }
+
+  /** Cria o bot onde o lutador estava (ou no ponto dele), com a vida que tinha. */
+  private adoptBot(r: RosterEntry): void {
+    const remote = this.remotes.get(r.id);
+    const at = remote ? { x: remote.sprite.x, y: remote.sprite.y } : this.spawnFor(r.id);
+    const controls = new BotControls();
+    const f = makeFighter(this, r.ch, at.x, at.y - 4, controls);
+    f.setCollideWorldBounds(false);
+    const bot = new BotFighter(this, r.id, r.ch, r.name, f, controls);
+    if (remote) {
+      f.power.hp = Math.max(1, Math.min(remote.hp, f.power.maxHp));
+      remote.destroy();
+      this.remotes.delete(r.id);
+    }
+    this.addSolidColliders(f);
+    this.wireBot(bot);
+    this.bots.set(r.id, bot);
+  }
+
+  /** Golpes do bot acertam todo mundo menos ele mesmo (jogador local, outros aparelhos e outros bots). */
+  private botTargets(bot: BotFighter): Target[] {
+    const list: Target[] = [];
+    if (!this.ko && !this.spectating) list.push(this.selfTarget);
+    for (const r of this.remotes.values()) if (this.alive(r.id)) list.push(r);
+    for (const b of this.bots.values()) if (b !== bot && !b.ko) list.push(b);
+    return list;
+  }
+
+  /** Eu como alvo dos bots (vida 0 quando caído ou eliminado). */
+  private readonly selfTarget: Target = Object.defineProperty(
+    {
+      bounds: () => fighterBounds(this.player.x, this.player.y),
+      hit: (dmg: number, dir: number, kb?: number) => this.damagePlayer(dmg, dir, kb),
+    },
+    'hp',
+    { get: () => (this.ko || this.spectating ? 0 : this.player.hp), enumerable: true },
+  ) as Target;
+
+  private wireBot(bot: BotFighter): void {
+    const f = bot.f;
+    f.on('melee', (rect: Phaser.Geom.Rectangle, dmg: number, dir: number, kb = 260, opts: MeleeOpts = {}) => {
+      let hits = 0;
+      for (const t of this.botTargets(bot)) {
+        if (!Phaser.Geom.Rectangle.Overlaps(rect, t.bounds())) continue;
+        hits++;
+        t.hit(outgoingDamage(dmg), dir, kb);
+        if (opts.divergent) this.time.delayedCall(DIVERGENT.delayMs, () => { if (!bot.ko && t.hp > 0) t.hit(outgoingDamage(divergentExtra(dmg)), dir, 70); });
+      }
+      if (hits) {
+        if (f instanceof Itadori) f.onLandHit(opts);
+        else f.power.ki = Math.min(100, f.power.ki + ENERGY_ON_HIT.dealt);
+      }
+    });
+    f.on('fire', (x: number, y: number, dir: 1 | -1, size: number, form: string) => {
+      this.spawnKiBall(this.botBalls, x, y, dir, size, form).setData('owner', bot.id).setData('dmg', ballDamage(form, size));
+      this.cfg.party?.link.send({ t: 'ball', id: bot.id, x, y, dir, size, form });
+    });
+    if (f instanceof Itadori) {
+      f.inRange = () => this.botDomainTargets(bot).length;
+      f.on('domain', () => this.botDomain(bot));
+    }
+    f.on('timestop', (ms: number) => {
+      this.cfg.party?.link.send({ t: 'freeze', ms, id: bot.id });
+      this.freezePlayer(Math.min(ms, THE_WORLD.maxNetMs));
+    });
+  }
+
+  /** Quem está no raio do domínio de um bot Sukuna. */
+  private botDomainTargets(bot: BotFighter): Target[] {
+    const { x, y } = bot.f;
+    return this.botTargets(bot).filter((t) => t.hp > 0 && inDomainRange(x, y - 60, this.center(t).x, this.center(t).y));
+  }
+
+  /** Bot Sukuna expandiu o domínio: puxa quem está no raio (aqui, pela rede e outros bots) e corta até acabar. */
+  private botDomain(bot: BotFighter): void {
+    const caught = this.botDomainTargets(bot);
+    if (!caught.length) return;
+    const ms = DOMAIN.durationMs;
+    const ids = caught.filter((t): t is Remote => t instanceof Remote).map((r) => r.id);
+    if (ids.length) this.cfg.party?.link.send({ t: 'domain', ms, to: ids });
+    if (caught.includes(this.selfTarget)) this.enterDomain(false, ms);
+    this.pullBot(bot, ms, true);
+    for (const t of caught) if (t instanceof BotFighter) this.pullBot(t, ms);
+    const end = this.time.now + ms;
+    const ev = this.time.addEvent({
+      delay: DOMAIN.tickMs, loop: true, callback: () => {
+        if (this.time.now >= end || bot.ko || this.ended || this.bots.get(bot.id) !== bot) { ev.remove(); return; }
+        for (const t of caught) {
+          if (t.hp <= 0 || this.center(t).x < DOMAIN.originX - 100) continue;
+          t.hit(DOMAIN.tickDmg, Math.random() < 0.5 ? -1 : 1, 40);
+          this.slashFx(t);
+        }
+      },
+    });
+  }
+
+  /** Bot apanhou (de mim, de outro aparelho ou de outro bot). */
+  private damageBot(bot: BotFighter, dmg: number, dir: number, kb: number): void {
+    if (bot.ko || bot.invulnerable > 0 || this.ended) return;
+    bot.controls.resetCombo();
+    const ko = bot.f.takeHit(dmg, dir, kb);
+    if (!(bot.f instanceof Itadori)) bot.f.power.ki = Math.min(100, bot.f.power.ki + ENERGY_ON_HIT.taken);
+    if (ko) this.knockOutBot(bot);
+  }
+
+  private knockOutBot(bot: BotFighter): void {
+    if (bot.ko || this.ended) return;
+    const f = bot.f;
+    if (f instanceof Itadori && f.cheatDeath()) {
+      const at = this.spawnFor(bot.id);
+      if (f.y > this.scale.height) (f.body as Phaser.Physics.Arcade.Body).reset(at.x, at.y - 20);
+      bot.invulnerable = 4200;
+      return;
+    }
+    bot.ko = true;
+    f.die();
+    const deaths = (this.deathsOf.get(bot.id) ?? 0) + 1;
+    this.deathsOf.set(bot.id, deaths);
+    this.cfg.party?.link.send({ t: 'death', id: bot.id, deaths });
+    this.checkEnd();
+    this.time.delayedCall(2300, () => {
+      if (this.ended || this.bots.get(bot.id) !== bot) return;
+      if (!this.alive(bot.id)) { f.setVisible(false).disableBody(true, true); return; }
+      const at = this.spawnFor(bot.id);
+      bot.domainUntil = 0; bot.domainBack = undefined; // renasce na arena, fora de qualquer domínio
+      f.respawn(at.x, at.y - 70, f.power.maxHp);
+      bot.invulnerable = 1200;
+      bot.ko = false;
+    });
+  }
+
+  private spawnFor(id: string) {
+    const spots = spawnLayout(this.map ?? resolveMap(undefined), Math.max(1, this.roster.length));
+    return spots[Math.max(0, this.roster.findIndex((r) => r.id === id))] ?? this.spawn;
+  }
+
+  /** Bots pensam e agem; usam os mesmos pulos no ar e o S para descer. */
+  private stepBots(delta: number): void {
+    const { height } = this.scale;
+    const floor = this.map ? mainFloor(this.map) : { x0: 0, x1: ARENA_W, y: this.spawn.y };
+    for (const bot of this.bots.values()) {
+      const f = bot.f;
+      if (bot.domainUntil && this.time.now >= bot.domainUntil) {
+        bot.domainUntil = 0;
+        if (bot.domainBack && f.body) (f.body as Phaser.Physics.Arcade.Body).reset(bot.domainBack.x, bot.domainBack.y - 10);
+        bot.domainBack = undefined;
+      }
+      bot.syncTag();
+      bot.invulnerable = Math.max(0, bot.invulnerable - delta);
+      if (bot.ko || this.ended || bot.held || !f.body) continue;
+      const b = f.body as Phaser.Physics.Arcade.Body;
+      const ground = b.blocked.down || b.touching.down;
+      const foes = this.botTargets(bot).map((t) => { const r = t.bounds(); return { x: r.centerX, y: r.bottom }; });
+      bot.brain.think(this.time.now, {
+        x: f.x, y: f.y, vy: b.velocity.y, ground, energy: f.energy, airLeft: bot.air.left,
+        ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
+      },
+        foes, { x0: floor.x0, x1: floor.x1, floorY: floor.y, onPlatform: this.onPlatform(f) });
+      bot.controls.update();
+      this.tryDrop(f, bot.controls);
+      f.update(delta);
+      this.airControl(f, bot.controls, bot.air);
+      const inDomain = bot.domainUntil > this.time.now;
+      const [lo, hi] = inDomain ? [DOMAIN.originX, DOMAIN.originX + DOMAIN.width] : this.arenaX;
+      const cx = Phaser.Math.Clamp(f.x, inDomain || this.arenaWalls.left ? lo + 20 : -Infinity, inDomain || this.arenaWalls.right ? hi - 20 : Infinity);
+      if (cx !== f.x) { f.x = cx; b.setVelocityX(0); }
+      if (f.y > height + 120) this.knockOutBot(bot);
+    }
+  }
+
+  /** Projéteis dos bots: quem é atingido apanha (aqui ou pela rede). */
+  private stepBotBalls(): void {
+    for (const ball of this.botBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
+      const owner = this.bots.get(ball.getData('owner') as string);
+      if (!owner) { ball.destroy(); continue; }
+      const t = this.botTargets(owner).find((tg) => Phaser.Geom.Rectangle.Overlaps(ball.getBounds(), tg.bounds()));
+      if (!t) continue;
+      t.hit(outgoingDamage(ball.getData('dmg') as number), Math.sign(ball.body?.velocity.x ?? 1), 260);
+      ball.destroy();
+    }
+  }
+
+  /** Pulos no ar: 2 extras; no último o lutador cansa e cai quase reto. O chão devolve os pulos. */
+  private airControl(f: Fighter, c: Controls, air: AirJumps): void {
+    if (!f.hp || !f.body) return;
+    const b = f.body as Phaser.Physics.Arcade.Body;
+    if (b.blocked.down || b.touching.down) {
+      if (air.tired && !f.tintFill) f.clearTint();
+      air.land();
+      return;
+    }
+    if (c.pressed('jump') && air.tryJump()) {
+      b.setVelocityY(-AIR_JUMP_SPEED);
+      const puff = this.add.ellipse(f.x, f.y + 2, 46, 12, 0xffffff, 0.55).setDepth(3);
+      this.tweens.add({ targets: puff, scaleX: 1.8, alpha: 0, duration: 260, onComplete: () => puff.destroy() });
+    }
+    if (air.tired) {
+      b.setVelocityX(tiredVx(b.velocity.x));
+      if (!f.tintFill && !f.isTinted) f.setTint(TIRED_TINT);
+    }
+  }
+
+  /** A partida acaba quando sobra um lutador com vidas. */
+  private checkEnd(): void {
+    if (this.ended || !this.roster.length) return;
+    const left = survivors(this.roster, this.deathsOf, MATCH_DEATH_LIMIT);
+    if (left.length > 1) return;
+    const winner = this.roster.find((r) => r.id === left[0]);
+    this.endMatch(left[0] === this.myId, winner?.name ?? '');
   }
 
   private grab() {
@@ -385,10 +728,12 @@ export class GameScene extends Phaser.Scene {
     if(!target || this.ended || this.heldMs) return;
     this.grabbed=target;
     const tx=x+facing*44;
-    if(target instanceof Dummy){
+    if(target instanceof Remote) this.cfg.party?.link.send({t:'grab',to:target.id,x:tx,y});
+    else if(target instanceof Dummy || target instanceof BotFighter){
+      if(target instanceof BotFighter) target.held=true;
       target.sprite.disableBody(false,false);
       target.sprite.setPosition(tx,y);
-    }else this.cfg.net?.send({t:'grab',x:tx,y});
+    }
   }
 
   private releaseGrab(damage=0) {
@@ -396,10 +741,12 @@ export class GameScene extends Phaser.Scene {
     this.grabbed=undefined;
     if(!t)return;
     const dir=this.player.facing;
-    if(t instanceof Dummy){
+    if(t instanceof Remote) this.cfg.party?.link.send({t:'release',to:t.id,damage,dir});
+    else if(t instanceof Dummy || t instanceof BotFighter){
+      if(t instanceof BotFighter) t.held=false;
       t.sprite.enableBody(true,t.sprite.x,t.sprite.y,true,true);
       if(damage)this.strike(t,damage,dir,420);
-    }else this.cfg.net?.send({t:'release',damage,dir});
+    }
   }
 
   private freePlayer() {
@@ -409,11 +756,19 @@ export class GameScene extends Phaser.Scene {
     this.player.anims.resume();
   }
 
-  private targets(): (Dummy|Remote)[] {
-    return this.remote ? [this.remote] : this.dummies;
+  /** Em quem o MEU lutador pode bater. */
+  private targets(): Target[] {
+    if (!this.cfg.party) return this.dummies;
+    return [...[...this.remotes.values()].filter((r) => this.alive(r.id)), ...[...this.bots.values()].filter((b) => !b.ko)];
   }
 
-  private onNet(m: NetMsg): void {
+  private onNet(m: NetMsg, from: string): void {
+    if ('to' in m && typeof m.to === 'string' && m.to !== this.myId) {
+      // Golpe num bot que eu controlo (sou o anfitrião).
+      const bot = this.bots.get(m.to);
+      if (bot && m.t === 'hit') this.damageBot(bot, m.dmg, m.dir, m.knockback ?? 260);
+      return;
+    }
     if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed){
       this.heldMs=1300;
       this.player.disableBody(false,false);
@@ -423,17 +778,38 @@ export class GameScene extends Phaser.Scene {
       this.freePlayer();
       if(m.damage)this.damagePlayer(m.damage,m.dir,420);
     }
-    if (m.t === 's') this.remote?.apply(m);
+    if (m.t === 's') {
+      const id = m.id ?? from;
+      if (!this.bots.has(id)) this.remotes.get(id)?.apply(m);
+    }
     else if (m.t === 'hit') this.damagePlayer(m.dmg, m.dir, m.knockback);
     else if (m.t === 'ball') {
       const ball = this.spawnKiBall(this.remoteBalls, m.x, m.y, m.dir as 1 | -1, m.size, m.form);
-      if (this.remote?.frozen.active) setBodyFrozen(ball, true);
+      if (this.remotes.get(m.id ?? from)?.frozen.active) setBodyFrozen(ball, true);
     }
-    else if (m.t === 'death') { this.enemyDeaths = m.deaths; if (m.deaths >= MATCH_DEATH_LIMIT) this.endMatch(true); }
-    else if (m.t === 'pick') { this.otherPick = m.ch; this.tryRematch(); }
-    else if (m.t === 'freeze') this.freezePlayer(Math.min(m.ms, THE_WORLD.maxNetMs));
-    else if (m.t === 'domain' && !this.ko && !this.ended) this.enterDomain(false, Math.min(m.ms, DOMAIN.durationMs));
+    else if (m.t === 'death') { this.deathsOf.set(m.id, Math.max(m.deaths, this.deathsOf.get(m.id) ?? 0)); this.checkEnd(); }
+    else if (m.t === 'freeze') {
+      const caster = m.id ?? from;
+      if (caster !== this.myId) this.freezePlayer(Math.min(m.ms, THE_WORLD.maxNetMs));
+      for (const r of this.remotes.values()) if (r.id !== caster) r.frozen.start(Math.min(m.ms, THE_WORLD.maxNetMs));
+    }
+    else if (m.t === 'domain') {
+      if (m.to.includes(this.myId) && !this.ko && !this.ended) this.enterDomain(false, Math.min(m.ms, DOMAIN.durationMs));
+      for (const id of m.to) { const bot = this.bots.get(id); if (bot) this.pullBot(bot, Math.min(m.ms, DOMAIN.durationMs)); }
+    }
     else if (m.t === 'domain-end') this.exitDomain();
+  }
+
+  /** Bot meu puxado para o domínio de outro jogador: vai para dentro e volta depois. */
+  private pullBot(bot: BotFighter, ms: number, caster = false): void {
+    this.buildDomain();
+    const back = { x: bot.f.x, y: bot.f.y };
+    const slots = domainSlots(1);
+    const slot = caster ? slots.caster : slots.targets[0]! + Phaser.Math.Between(-40, 120);
+    (bot.f.body as Phaser.Physics.Arcade.Body).reset(slot, DOMAIN.floorY - 10);
+    // A volta é feita em stepBots pelo mesmo relógio do prazo (timers atrasam com o jogo lento).
+    bot.domainUntil = this.time.now + ms;
+    bot.domainBack = back;
   }
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
@@ -445,19 +821,11 @@ export class GameScene extends Phaser.Scene {
     if (ko) this.knockOut();
   }
 
-  private endMatch(won: boolean): void {
+  private endMatch(won: boolean, winner = ''): void {
     if (this.ended) return;
     this.releaseGrab(); this.freePlayer(); this.unfreezePlayer();
     this.ended = true;
-    this.game.events.emit('match-end', won);
-  }
-
-  private tryRematch(): void {
-    if (!this.ownPick || !this.otherPick || !this.cfg.net) return;
-    this.cfg.character = this.ownPick;
-    this.cfg.net.remoteCharacter = this.otherPick;
-    this.game.events.emit('round-ready', this.ownPick);
-    this.scene.restart(this.cfg);
+    this.game.events.emit('match-end', won, winner);
   }
 
   private knockOut(): void {
@@ -472,7 +840,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (this.domain) {
-      if (this.domain.caster) this.cfg.net?.send({ t: 'domain-end' });
+      if (this.domain.caster) this.cfg.party?.link.send({ t: 'domain-end' });
       this.exitDomain(false);
     }
     this.ko = true;
@@ -480,14 +848,22 @@ export class GameScene extends Phaser.Scene {
     this.player.die();
     this.showHint('K.O.!');
     this.cameras.main.shake(250, 0.01);
-    if (this.cfg.mode === 'multi') {
-      this.deaths++;
-      this.cfg.net?.send({ t: 'death', deaths: this.deaths });
+    if (this.cfg.party) {
+      const deaths = (this.deathsOf.get(this.myId) ?? 0) + 1;
+      this.deathsOf.set(this.myId, deaths);
+      this.cfg.party.link.send({ t: 'death', id: this.myId, deaths });
+      this.checkEnd();
     }
     // tempo para destransformar + animação de queda
     this.time.delayedCall(2300, () => {
-      if (this.cfg.mode === 'multi' && this.deaths >= MATCH_DEATH_LIMIT) { this.endMatch(false); return; }
       if (this.ended) return;
+      if (this.cfg.party && !this.alive(this.myId)) {
+        // Eliminado: assiste o resto (os outros continuam lutando).
+        this.spectating = true;
+        this.player.setVisible(false).disableBody(true, true);
+        this.showHint('Você foi eliminado — assistindo a partida');
+        return;
+      }
       this.player.respawn(this.spawn.x, this.spawn.y - 70, this.player.power.maxHp);
       this.invulnerable = 1200;
       this.ko = false;
@@ -501,10 +877,10 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: ring, scale: 30, alpha: 0, duration: 650, ease: 'Cubic.easeOut', onComplete: () => ring.destroy() });
     this.showHint('Star Platinum: The World!');
     for (const d of this.dummies) d.freeze(ms);
-    if (this.remote && this.cfg.net) {
-      this.remote.frozen.start(ms);
-      this.cfg.net.send({ t: 'freeze', ms });
-      // Projéteis que o alvo já tinha lançado também param na minha tela.
+    if (this.cfg.party) {
+      for (const r of this.remotes.values()) r.frozen.start(ms);
+      this.cfg.party.link.send({ t: 'freeze', ms, id: this.myId });
+      // Projéteis que os alvos já tinham lançado também param na minha tela.
       for (const b of this.remoteBalls.getChildren()) setBodyFrozen(b, true);
     }
   }
@@ -577,24 +953,29 @@ export class GameScene extends Phaser.Scene {
       }
       this.solids.push(r);
     }
-    const [host, guest] = spawnPoints(map);
-    this.spawn = this.cfg.net?.isHost === false ? guest : host;
+    this.spawn = spawnLayout(map, 1)[0]!;
   }
 
   /** S: em cima de plataforma flutuante, solta o lutador para baixo (a queda usa a animação de cair). */
-  private tryDrop(): void {
-    if (!this.map || !this.controls.down('drop')) return;
-    const body = this.player.body as Phaser.Physics.Arcade.Body;
+  private tryDrop(f: Fighter = this.player, c: Controls = this.controls): void {
+    if (!this.map || !c.down('drop')) return;
+    const body = f.body as Phaser.Physics.Arcade.Body;
     if (!body.blocked.down && !body.touching.down) return;
+    if (!this.onPlatform(f)) return;
+    f.setData('dropUntil', this.time.now + 260);
+    body.setVelocityY(Math.max(body.velocity.y, 120));
+  }
+
+  /** Em pé numa plataforma flutuante (dá para descer com S). */
+  private onPlatform(f: Fighter): boolean {
+    const body = f.body as Phaser.Physics.Arcade.Body | null;
+    if (!body) return false;
     const feet = body.bottom;
-    const onPlatform = this.solids.some((s) => {
+    return this.solids.some((s) => {
       if (!s.getData('oneWay')) return false;
       const b = s.body as Phaser.Physics.Arcade.StaticBody;
       return Math.abs(b.top - feet) <= 6 && body.right > b.left && body.left < b.right;
     });
-    if (!onPlatform) return;
-    this.dropUntil = this.time.now + 260;
-    body.setVelocityY(Math.max(body.velocity.y, 120));
   }
 
   private makeDummyTexture(): void {
@@ -619,7 +1000,11 @@ export class GameScene extends Phaser.Scene {
     const frozen = this.playerFrozen.active;
     if (frozen && !this.player.tintFill) this.player.setTint(FROZEN_TINT);
     if (!frozen && !this.heldMs && !this.ko && !this.ended) this.tryDrop();
-    if (!frozen && !this.heldMs && (!this.ended || this.ko)) this.player.update(delta);
+    if (!frozen && !this.heldMs && !this.spectating && (!this.ended || this.ko)) {
+      this.player.update(delta);
+      if (!this.ko && !this.ended) this.airControl(this.player, this.controls, this.air);
+    }
+    this.stepBots(delta);
     if (this.ended && !this.ko) this.player.setVelocityX(0);
     if (!frozen && !this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
       for (const target of this.targets()) if (this.player.tryRasenganContact(target.bounds())) break;
@@ -628,14 +1013,14 @@ export class GameScene extends Phaser.Scene {
 
     // caiu da arena
     // void do multiplayer: caiu da plataforma, morre
-    if (this.player.y > height + 120 && !this.ko && !this.ended) this.knockOut();
+    if (this.player.y > height + 120 && !this.ko && !this.ended && !this.spectating) this.knockOut();
     // Boneco que caiu do mapa volta ao ponto de nascimento.
     for (const d of this.dummies) if (d.sprite.y > height + 200) { d.sprite.setPosition(this.spawn.x, this.spawn.y - 60).setVelocity(0, 0); d.hp = DUMMY_HP; }
     this.tickDomain();
     if (this.combo && this.time.now - this.lastHitAt > COMBO_GAP_MS) { this.combo = 0; this.tweens.add({ targets: this.comboText, alpha: 0, duration: 250 }); }
 
     const viewX = this.cameras.main.scrollX;
-    for (const ball of [...this.kiBalls.getChildren(), ...this.remoteBalls.getChildren()] as Phaser.Physics.Arcade.Sprite[]) {
+    for (const ball of [...this.kiBalls.getChildren(), ...this.remoteBalls.getChildren(), ...this.botBalls.getChildren()] as Phaser.Physics.Arcade.Sprite[]) {
       const ttl = ball.getData('ttl') as number | undefined;
       if (ttl !== undefined) { if (ttl <= delta) { ball.destroy(); continue; } ball.setData('ttl', ttl - delta); }
       if (ball.x < viewX - 150 || ball.x > viewX + width + 150) ball.destroy();
@@ -654,35 +1039,47 @@ export class GameScene extends Phaser.Scene {
         ball.destroy();
       }
     }
+    // Projéteis dos outros: o dono aplica o dano; aqui só somem ao tocar alguém.
     for (const ball of this.remoteBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
-      if (this.remote?.frozen.active) continue;
-      if (Phaser.Geom.Rectangle.Overlaps(ball.getBounds(), this.player.getBounds())) ball.destroy();
+      const bb = ball.getBounds();
+      if ((!this.spectating && Phaser.Geom.Rectangle.Overlaps(bb, this.player.getBounds())) || [...this.bots.values()].some((b) => !b.ko && Phaser.Geom.Rectangle.Overlaps(bb, b.bounds()))) ball.destroy();
     }
+    this.stepBotBalls();
 
     for (const d of this.dummies) { d.tick(delta); d.draw(); }
-    const enemyWasFrozen = this.remote?.frozen.active;
-    this.remote?.step(delta);
-    if (enemyWasFrozen && !this.remote?.frozen.active) {
+    const wasFrozen = [...this.remotes.values()].some((r) => r.frozen.active);
+    for (const r of this.remotes.values()) r.step(delta);
+    if (wasFrozen && ![...this.remotes.values()].some((r) => r.frozen.active)) {
       for (const ball of this.remoteBalls.getChildren()) setBodyFrozen(ball, false);
     }
 
     this.sendTimer -= delta;
-    if (this.cfg.net && this.sendTimer <= 0) {
+    const link = this.cfg.party?.link;
+    if (link && this.sendTimer <= 0) {
       this.sendTimer = SEND_MS;
-      const p = this.player;
-      this.cfg.net.send({
-        t: 's', x: Math.round(p.x), y: Math.round(p.y), tex: p.frame.texture.key, fr: p.frame.name,
+      const state = (p: Fighter, id?: string): NetMsg => ({
+        t: 's', ...(id ? { id } : {}), x: Math.round(p.x), y: Math.round(p.y), tex: p.frame.texture.key, fr: p.frame.name,
         flip: p.flipX, ox: p.originX, oy: p.originY, scale: p.scaleX, hp: p.hp, hm: p.power.maxHp, en: p.energy, form: p.form,
       });
+      if (!this.spectating) link.send(state(this.player));
+      for (const b of this.bots.values()) if (b.f.visible) link.send(state(b.f, b.id));
     }
 
     this.hud.update(this.player.hp, this.player.energy, this.player.form, delta, this.player.power.maxHp);
-    if (this.remote && this.enemyHud) this.enemyHud.update(this.remote.hp, this.remote.energy, this.remote.form, delta, this.remote.maxHp);
+    const hearts = (id: string) => '♥'.repeat(remainingLives(this.deathsOf.get(id) ?? 0)) || 'ELIMINADO';
+    for (const p of this.panels) {
+      const bot = this.bots.get(p.id), r = this.remotes.get(p.id);
+      const name = this.roster.find((x) => x.id === p.id)?.name ?? '';
+      if (bot) p.hud.update(bot.f.hp, bot.f.energy, bot.f.form, delta, bot.f.power.maxHp);
+      else if (r) p.hud.update(r.hp, r.energy, r.form, delta, r.maxHp);
+      p.lives.setText(name + ' ' + hearts(p.id));
+    }
+    this.myLives?.setText('VOCÊ ' + hearts(this.myId));
     this.formText.setText(
       this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId]
       : this.player instanceof Itadori && this.player.divergent ? 'PUNHO DIVERGENTE'
       : FORM_TEXT[this.player.form] ?? '');
-    this.stockText.setText(this.cfg.mode === 'multi' ? `${remainingLives(this.deaths)} VIDAS × ${remainingLives(this.enemyDeaths)} VIDAS` : '');
+    this.stockText.setText('');
     if (this.hintTime > 0) {
       this.hintTime -= delta;
       this.hintText.setAlpha(Phaser.Math.Clamp(this.hintTime / 400, 0, 1));
@@ -821,7 +1218,7 @@ export class GameScene extends Phaser.Scene {
   // ── Expansão de Domínio do Sukuna ──────────────────────────────────────────
 
   /** Alvos dentro do raio do Sukuna (bonecos ou o outro jogador). */
-  private domainTargets(radius: number = DOMAIN.radius): (Dummy | Remote)[] {
+  private domainTargets(radius: number = DOMAIN.radius): Target[] {
     const { x, y } = this.player;
     void radius;
     return this.targets().filter((t) => t.hp > 0 && inDomainRange(x, y - 60, this.center(t).x, this.center(t).y));
@@ -832,7 +1229,8 @@ export class GameScene extends Phaser.Scene {
     const caught = this.domainTargets();
     if (!caught.length || this.domain) return;
     this.enterDomain(true, DOMAIN.durationMs, caught);
-    if (caught.some((t) => t instanceof Remote)) this.cfg.net?.send({ t: 'domain', ms: DOMAIN.durationMs });
+    const ids = caught.filter((t): t is Remote => t instanceof Remote).map((r) => r.id);
+    if (ids.length) this.cfg.party?.link.send({ t: 'domain', ms: DOMAIN.durationMs, to: ids });
   }
 
   /** Monta uma vez a área separada: fundo (arte ou desenhado), chão e domo. */
@@ -865,25 +1263,28 @@ export class GameScene extends Phaser.Scene {
     this.physics.add.existing(ground, true);
     this.physics.add.collider(this.player, ground);
     for (const d of this.dummies) this.physics.add.collider(d.sprite, ground);
+    for (const b of this.bots.values()) this.physics.add.collider(b.f, ground);
     ground.setData('domainFloor', true);
     this.solids.push(ground);
   }
 
   /** Entra no domínio: quem lançou fica à esquerda, os puxados à direita, todos dentro do domo. */
-  private enterDomain(caster: boolean, ms: number, caught: (Dummy | Remote)[] = []): void {
+  private enterDomain(caster: boolean, ms: number, caught: Target[] = []): void {
     if (this.domain) return;
     this.buildDomain();
     const { width, height } = this.scale;
-    const slots = domainSlots(Math.max(1, caught.filter((t) => t instanceof Dummy).length));
+    const local = caught.filter((t): t is Dummy | BotFighter => t instanceof Dummy || t instanceof BotFighter);
+    const slots = domainSlots(Math.max(1, local.length));
     const back: DomainState['back'] = [{ obj: this.player, x: this.player.x, y: this.player.y }];
     this.releaseGrab(); this.freePlayer();
+    this.physics.world.setBounds(DOMAIN.originX - this.ox, 0, width, height);
+    this.physics.world.setBoundsCollision(true, true, false, false);
     (this.player.body as Phaser.Physics.Arcade.Body).reset(caster ? slots.caster : slots.targets[0]!, DOMAIN.floorY - 10);
-    caught.filter((t): t is Dummy => t instanceof Dummy).forEach((d, i) => {
+    local.forEach((d, i) => {
+      if (d instanceof BotFighter) d.domainUntil = this.time.now + ms;
       back.push({ obj: d.sprite, x: d.sprite.x, y: d.sprite.y });
       (d.sprite.body as Phaser.Physics.Arcade.Body).reset(slots.targets[i]!, DOMAIN.floorY - 10);
     });
-    this.physics.world.setBounds(DOMAIN.originX - this.ox, 0, width, height);
-    this.physics.world.setBoundsCollision(true, true, false, false);
     this.cameras.main.setScroll(DOMAIN.originX - this.ox, 0);
     this.cameras.main.flash(500, 60, 0, 0);
     const cx = DOMAIN.originX + DOMAIN.width / 2;
@@ -918,14 +1319,16 @@ export class GameScene extends Phaser.Scene {
     if (!d) return;
     this.domain = undefined;
     for (const o of d.fx) o.destroy();
-    for (const b of d.back) {
-      if (!restore && b.obj === this.player) continue;
-      (b.obj.body as Phaser.Physics.Arcade.Body).reset(b.x, b.y - 10);
-    }
+    for (const b of this.bots.values()) if (d.back.some((x) => x.obj === b.f)) { b.domainUntil = 0; b.domainBack = undefined; }
+    // Limites da arena antes de trazer todos de volta: Body.reset prende o corpo nos limites atuais.
     const { width, height } = this.scale;
     if (this.map) this.physics.world.setBounds(-this.ox, 0, width, height);
     else this.physics.world.setBounds(0, 0, width, height);
     this.physics.world.setBoundsCollision(...worldBoundsCollision(this.cfg.mode, this.map));
+    for (const b of d.back) {
+      if (!restore && b.obj === this.player) continue;
+      (b.obj.body as Phaser.Physics.Arcade.Body).reset(b.x, b.y - 10);
+    }
     this.cameras.main.setScroll(this.map ? -this.ox : 0, 0);
     this.cameras.main.flash(250, 40, 0, 0);
   }
