@@ -171,6 +171,7 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
     if (this.action === "strike") {
       const s = ITADORI_CHAIN[this.form][this.chainIdx]!;
       if (index !== s.hit) return;
+      this.strikeLanded = true;
       if (s.anim === "slash") {
         // Recua e lança o corte do Sukuna.
         this.setVelocityX(-this.facing * SLASH.recoil);
@@ -304,6 +305,9 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
     this.play("itadori_base:idle");
   }
 
+  /** O quadro do golpe já passou: dá para emendar o Q. */
+  private strikeLanded = false;
+
   private special(): boolean {
     const now = this.scene.time.now;
     if (this.form === "base") {
@@ -413,6 +417,8 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
       }
       return;
     }
+    // Depois que o M1 acerta, o Q corta o resto do golpe (combo M1 → Q).
+    if (this.action === "strike" && this.strikeLanded && c.pressed("shoot") && this.special()) return;
     if (this.action) {
       if (this.action === "strike") steerDuringAttack(this, c, ...ITADORI_SPEED[this.form]);
       else if (ground && this.action !== "transform") this.setVelocityX(b.velocity.x * 0.85);
@@ -450,6 +456,7 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
               : "itadori:blue-kick"
             : `itadori_${this.form}:${s.anim}`;
       this.action = "strike";
+      this.strikeLanded = false;
       this.setVelocityX(dir * 40).play({ key, frameRate: s.fps });
       return;
     }

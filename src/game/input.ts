@@ -31,6 +31,9 @@ export interface Controls {
   resetCombo(): void;
 }
 
+/** Quanto tempo um Q apertado no meio de um golpe continua valendo. */
+export const SHOOT_BUFFER_MS = 400;
+
 /** Teclado + toque juntos; `pressed` = apertou neste frame. */
 export class KeyboardControls implements Controls {
   private keys: Record<Action, Phaser.Input.Keyboard.Key[]>;
@@ -38,10 +41,12 @@ export class KeyboardControls implements Controls {
   private now: Partial<Record<Action, boolean>> = {};
 
   private attackUntil = 0;
+  /** Q apertado durante um golpe fica guardado um pouco, para sair assim que o golpe deixar. */
+  private shootUntil = 0;
   private comboUntil = 0;
   private comboForm = "";
   resetCombo() {
-    this.comboUntil = this.attackUntil = 0;
+    this.comboUntil = this.attackUntil = this.shootUntil = 0;
   }
   nextHit(form: string) {
     const follow = this.comboForm === form && performance.now() < this.comboUntil;
@@ -83,6 +88,7 @@ export class KeyboardControls implements Controls {
       const tapped = consumeTouchPress(a);
       if (a === "punch" && tapped) this.attackUntil = performance.now() + 480;
       this.now[a] = tapped || touchState[a] || this.keys[a].some((k) => k.isDown);
+      if (a === "shoot" && this.now[a] && !this.prev[a]) this.shootUntil = performance.now() + SHOOT_BUFFER_MS;
     }
   }
 
@@ -94,6 +100,11 @@ export class KeyboardControls implements Controls {
     if (a === "punch") {
       const buffered = performance.now() < this.attackUntil;
       this.attackUntil = 0;
+      return buffered;
+    }
+    if (a === "shoot") {
+      const buffered = performance.now() < this.shootUntil;
+      this.shootUntil = 0;
       return buffered;
     }
     return !!this.now[a] && !this.prev[a];

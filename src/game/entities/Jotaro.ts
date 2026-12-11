@@ -138,7 +138,10 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     if (this.action === "strike") {
       const s = JOTARO_STRIKE[this.form];
       const i = this.follow ? 1 : 0;
-      if (index === s.hit[i]) this.hitBox(s.reach[i], s.dmg[i], s.kb[i]);
+      if (index === s.hit[i]) {
+        this.hitBox(s.reach[i], s.dmg[i], s.kb[i]);
+        this.strikeLanded = true;
+      }
     } else if (this.action === "dash") {
       if (index === JOTARO_DASH.dashFrame) this.setVelocityX(this.facing * JOTARO_DASH.speed);
       if (index === JOTARO_DASH.hitFrame) {
@@ -221,6 +224,9 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     return true;
   }
 
+  /** O quadro do soco já passou: dá para emendar o Q. */
+  private strikeLanded = false;
+
   private special(): boolean {
     const p = this.prefix;
     if (this.form === "quick") {
@@ -266,6 +272,8 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
       this.stun -= delta;
       return;
     }
+    // Depois que o M1 acerta, o Q corta o resto do golpe (combo M1 → Q).
+    if (this.action === "strike" && this.strikeLanded && c.pressed("shoot") && this.special()) return;
     if (this.action) {
       if (this.action === "strike") steerDuringAttack(this, c, ...JOTARO_SPEED[this.form]);
       return;
@@ -285,6 +293,7 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     if (c.pressed("punch")) {
       this.follow = c.nextHit("jotaro_" + this.form);
       this.action = "strike";
+      this.strikeLanded = false;
       this.charging = false;
       this.setVelocityX(0).play(p + (this.follow ? ":m1b" : ":m1a"));
       return;
