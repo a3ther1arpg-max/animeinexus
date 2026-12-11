@@ -28,5 +28,5 @@ export function hitstopMs(dmg: number, heavy = false): number {
   return Math.round(Math.min(heavy ? 190 : 95, Math.max(35, heavy ? ms * 1.8 : ms)));
 }
 
-/** Energia ganha por quem acerta e por quem apanha (Itadori tem regra própria ao acertar). */
-export const ENERGY_ON_HIT = { dealt: 2.5, taken: 1.5 } as const;
+/** Energia ganha por quem apanha. Acertando, só o Itadori ganha (regra própria dele). */
+export const ENERGY_ON_HIT = { taken: 1.5 } as const;

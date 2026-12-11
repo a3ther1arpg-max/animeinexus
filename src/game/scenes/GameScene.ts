@@ -579,10 +579,8 @@ export class GameScene extends Phaser.Scene {
         t.hit(outgoingDamage(dmg), dir, kb);
         if (opts.divergent) this.time.delayedCall(DIVERGENT.delayMs, () => { if (!bot.ko && t.hp > 0) t.hit(outgoingDamage(divergentExtra(dmg)), dir, 70); });
       }
-      if (hits) {
-        if (f instanceof Itadori) f.onLandHit(opts);
-        else f.power.ki = Math.min(100, f.power.ki + ENERGY_ON_HIT.dealt);
-      }
+      // Só o Itadori ganha energia acertando (energia amaldiçoada); os outros carregam com C.
+      if (hits && f instanceof Itadori) f.onLandHit(opts);
     });
     f.on('fire', (x: number, y: number, dir: 1 | -1, size: number, form: string) => {
       this.spawnKiBall(this.botBalls, x, y, dir, size, form).setData('owner', bot.id).setData('dmg', ballDamage(form, size));
@@ -1278,11 +1276,10 @@ export class GameScene extends Phaser.Scene {
     return dmg;
   }
 
-  /** Quem acerta ganha energia (o Itadori ganha a energia amaldiçoada dele por aqui). */
+  /** Acertou um golpe: só o Itadori ganha energia assim (energia amaldiçoada); os outros carregam com C. */
   private landed(opts: MeleeOpts = {}): void {
     const p = this.player;
     if (p instanceof Itadori) p.onLandHit(opts);
-    else p.power.ki = Math.min(100, p.power.ki + ENERGY_ON_HIT.dealt);
   }
 
   /** Pausa de impacto: física e animação do meu lutador param por alguns ms. */
