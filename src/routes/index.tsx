@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import type { CharacterId, PartyGame } from "@/game/net";
 import { TouchControls } from "@/components/game/TouchControls";
+import { TrainingPanel } from "@/components/game/TrainingPanel";
 import { MapPicker } from "@/components/game/MapPicker";
 import { CharacterPicker, Stage } from "@/components/game/CharacterPicker";
 import { preloadSelectArt } from "@/components/game/selectArt";
@@ -149,6 +150,7 @@ function Game({ mode, ch, party, map, online, onAgain, onExit }: {
   const gameRef = useRef<GameHandle | null>(null);
   /** null = partida rolando; senão: resultado e quem venceu. */
   const [end, setEnd] = useState<null | { won: boolean; winner: string }>(null);
+  const [training, setTraining] = useState(false);
   useEffect(() => {
     let game: GameHandle | undefined;
     let cancelled = false;
@@ -177,8 +179,16 @@ function Game({ mode, ch, party, map, online, onAgain, onExit }: {
         {mode === "single" && (
           <button className="game-btn-sm" onKeyDown={e => { if (e.code === "Space") e.preventDefault(); }} onClick={e => { e.currentTarget.blur(); gameRef.current?.events.emit("spawn-dummy"); }}>+ Dummy</button>
         )}
+        {mode === "single" && (
+          <button className="game-btn-sm" onKeyDown={e => { if (e.code === "Space") e.preventDefault(); }} onClick={e => { e.currentTarget.blur(); setTraining(v => !v); }}>Ajustes</button>
+        )}
         <button className="game-btn-sm" onClick={onExit}>Menu</button>
       </div>
+      {mode === "single" && training && !end && (
+        <div className="absolute z-20" style={{ top: "calc(env(safe-area-inset-top, 0px) + 3.75rem)", right: "calc(env(safe-area-inset-right, 0px) + 0.75rem)" }}>
+          <TrainingPanel send={cmd => gameRef.current?.events.emit("training", cmd)} onClose={() => setTraining(false)} />
+        </div>
+      )}
       {!end && <TouchControls character={ch} />}
       {end && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-overlay">

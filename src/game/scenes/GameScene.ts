@@ -10,7 +10,9 @@ import { Luffy } from '../entities/Luffy';
 import { Jotaro } from '../entities/Jotaro';
 import { Itadori, type MeleeOpts } from '../entities/Itadori';
 import { DIVERGENT, DOMAIN, ITADORI_IMAGES, ITADORI_SHEETS, SLASH, divergentExtra, domainBackdrop, domainSlots, inDomainRange, itadoriFxKey, itadoriKey, slashTtlMs } from '../itadoriRules';
-import { COMBO_GAP_MS, DUMMY_HP, ENERGY_ON_HIT, hitstopMs, outgoingDamage } from '../balance';
+import { COMBO_GAP_MS, ENERGY_ON_HIT, hitstopMs, outgoingDamage } from '../balance';
+import { TRAINING_DEFAULTS, applyPatch, fromPct, type TrainingCommand, type TrainingSettings } from '../training';
+import { KI_MAX } from '../forms';
 import { FreezeState, JOTARO_DEATH_PATHS, JOTARO_STRIP_PATHS, THE_WORLD, jotaroStripKey } from '../jotaroRules';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { AirJumps, AIR_JUMP_SPEED, TIRED_TINT, tiredVx } from '../airJumps';
@@ -81,10 +83,12 @@ function setBodyFrozen(obj: Phaser.GameObjects.GameObject, frozen: boolean): voi
 /** Boneco de treino (modo single). */
 class Dummy implements Target {
   sprite: Phaser.Physics.Arcade.Sprite;
-  hp = DUMMY_HP;
+  hp: number;
+  maxHp: number;
   readonly frozen = new FreezeState();
   private bar: Phaser.GameObjects.Graphics;
-  constructor(private scene: Phaser.Scene, x: number, y: number, colliders: Phaser.GameObjects.GameObject[]) {
+  constructor(private scene: Phaser.Scene, x: number, y: number, colliders: Phaser.GameObjects.GameObject[], private settings: () => TrainingSettings) {
+    this.hp = this.maxHp = settings().dummyHp;
     this.sprite = scene.physics.add.sprite(x, y, 'dummy').setOrigin(0.5, 1).setDepth(4);
     (this.sprite.body as Phaser.Physics.Arcade.Body).setDragX(900);
     this.sprite.setCollideWorldBounds(true);
@@ -95,6 +99,9 @@ class Dummy implements Target {
     return this.sprite.getBounds();
   }
   hit(dmg: number, dir: number, knockback = 260) {
+    if (this.hp <= 0) return;
+    // Ajustes: "golpe mata na hora".
+    if (this.settings().oneHitKill) dmg = Math.max(dmg, this.hp);
     this.hp = Math.max(0, this.hp - dmg);
     this.sprite.setVelocity(dir * knockback, -160);
     this.sprite.setTintFill(0xffffff);
@@ -107,7 +114,7 @@ class Dummy implements Target {
     this.scene.tweens.add({ targets: t, y: t.y - 40, alpha: 0, duration: 700, onComplete: () => t.destroy() });
     if (this.hp <= 0) {
       this.scene.events.emit('hint', 'Boneco nocauteado! Ele volta em 1s');
-      this.scene.time.delayedCall(1000, () => (this.hp = DUMMY_HP));
+      this.scene.time.delayedCall(1000, () => (this.hp = this.maxHp));
     }
   }
   /** The World: para no lugar; continua levando dano e voa com o último golpe ao retomar. */
@@ -125,7 +132,11 @@ class Dummy implements Target {
   draw() {
     const { x, y } = this.sprite;
     this.bar.clear().fillStyle(0x000000, 0.6).fillRect(x - 32, y - 118, 64, 8);
-    this.bar.fillStyle(this.hp > 30 ? 0x4cd964 : 0xff4444).fillRect(x - 31, y - 117, 62 * (this.hp / DUMMY_HP), 6);
+    this.bar.fillStyle(this.hp > 30 ? 0x4cd964 : 0xff4444).fillRect(x - 31, y - 117, 62 * (this.hp / this.maxHp), 6);
+  }
+  /** Ajustes: muda a vida máxima e enche. */
+  setMaxHp(hp: number) {
+    this.hp = this.maxHp = hp;
   }
   destroy() {
     this.sprite.destroy();
@@ -276,6 +287,8 @@ export class GameScene extends Phaser.Scene {
   private remoteBalls!: Phaser.Physics.Arcade.Group;
   private solids: Phaser.GameObjects.GameObject[] = [];
   private dummies: Dummy[] = [];
+  /** Ajustes do treino (botão "Ajustes" no single). */
+  private training: TrainingSettings = TRAINING_DEFAULTS;
   /** Mapa da partida (undefined = campo de treino original). */
   private map: MapDef | undefined;
   /** Lutadores dos outros aparelhos, pelo id. */
@@ -337,7 +350,7 @@ export class GameScene extends Phaser.Scene {
     this.dummies = [];
     this.remotes = new Map(); this.bots = new Map(); this.panels = []; this.deathsOf = new Map();
     this.roster = data.party?.roster ?? []; this.myId = data.party?.link.me ?? 'me'; this.present = new Set([this.myId]);
-    this.spectating = false; this.air = new AirJumps(); this.guard = new Guard(); this.dodge = new Dodge();
+    this.spectating = false; this.air = new AirJumps(); this.guard = new Guard(); this.dodge = new Dodge(); this.training = TRAINING_DEFAULTS;
     this.playerFrozen = new FreezeState();
     this.combo = 0; this.lastHitAt = -99999; this.hitstopUntil = 0; this.domain = undefined; this.domainBuilt = false;
     this.ko = false; this.ended = false;
@@ -463,7 +476,12 @@ export class GameScene extends Phaser.Scene {
         .setDepth(30)
         .setScrollFactor(0);
       this.game.events.on('spawn-dummy', this.spawnDummy, this);
-      this.events.once('shutdown', () => this.game.events.off('spawn-dummy', this.spawnDummy, this));
+      this.game.events.on('training', this.onTraining, this);
+      this.events.once('shutdown', () => {
+        this.game.events.off('spawn-dummy', this.spawnDummy, this);
+        this.game.events.off('training', this.onTraining, this);
+        this.setGameSpeed(1);
+      });
     }
 
     this.stockText = this.add.text(width / 2, 18, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(.5).setDepth(34).setScrollFactor(0);
@@ -1027,13 +1045,60 @@ export class GameScene extends Phaser.Scene {
     this.controls.resetCombo();
   }
 
+  /** Comandos do painel "Ajustes" (só no single). */
+  private onTraining(cmd: TrainingCommand): void {
+    if (this.cfg.mode !== 'single' || this.ended) return;
+    const p = this.player.power;
+    switch (cmd.t) {
+      case 'settings': {
+        const before = this.training;
+        this.training = applyPatch(before, cmd.patch);
+        if (this.training.dummyHp !== before.dummyHp) for (const d of this.dummies) d.setMaxHp(this.training.dummyHp);
+        if (this.training.speed !== before.speed) this.setGameSpeed(this.training.speed);
+        break;
+      }
+      case 'set-hp':
+        if (!this.ko) p.hp = fromPct(cmd.pct, p.maxHp, 1);
+        break;
+      case 'set-ki':
+        p.ki = fromPct(cmd.pct, KI_MAX);
+        break;
+      case 'restore':
+        if (!this.ko) p.restore();
+        this.guard = new Guard();
+        this.dodge = new Dodge();
+        this.showHint('Vida e energia restauradas');
+        break;
+      case 'kill-self':
+        if (this.ko) break;
+        p.hp = 0;
+        this.knockOut();
+        break;
+      case 'kill-dummies':
+        for (const d of this.dummies) d.hit(d.hp, this.player.facing, 300);
+        break;
+      case 'clear-dummies':
+        for (const d of this.dummies) d.destroy();
+        this.dummies = [];
+        break;
+    }
+  }
+
+  /** Câmera lenta do treino: física, animações, timers e tweens juntos. */
+  private setGameSpeed(speed: number): void {
+    this.time.timeScale = speed;
+    this.physics.world.timeScale = 1 / speed;
+    this.anims.globalTimeScale = speed;
+    this.tweens.timeScale = speed;
+  }
+
   private spawnDummy(): void {
     if(this.grabbed)return;
     if (this.dummies.length >= 3) this.dummies.shift()?.destroy();
     const x = this.map
       ? Phaser.Math.Clamp(this.player.x + this.player.facing * 160, 40, ARENA_W - 40)
       : Phaser.Math.Clamp(this.player.x + this.player.facing * 160, 60, this.scale.width - 60);
-    this.dummies.push(new Dummy(this, x, this.player.y - 40, this.solids));
+    this.dummies.push(new Dummy(this, x, this.player.y - 40, this.solids, () => this.training));
     this.showHint('Boneco de treino! Use ataque ou especial');
   }
 
@@ -1111,6 +1176,8 @@ export class GameScene extends Phaser.Scene {
 
   override update(_time: number, delta: number): void {
     this.controls.update();
+    if (this.training.infiniteHp && !this.ko) this.player.power.hp = this.player.power.maxHp;
+    if (this.training.infiniteKi) this.player.power.ki = KI_MAX;
     this.invulnerable = Math.max(0, this.invulnerable - delta);
     if(this.heldMs>0){ if(delta>=this.heldMs)this.freePlayer(); else this.heldMs-=delta; }
     if (this.playerFrozen.tick(delta)) this.resumePlayer();
@@ -1143,7 +1210,7 @@ export class GameScene extends Phaser.Scene {
     // void do multiplayer: caiu da plataforma, morre
     if (this.player.y > height + 120 && !this.ko && !this.ended && !this.spectating) this.knockOut();
     // Boneco que caiu do mapa volta ao ponto de nascimento.
-    for (const d of this.dummies) if (d.sprite.y > height + 200) { d.sprite.setPosition(this.spawn.x, this.spawn.y - 60).setVelocity(0, 0); d.hp = DUMMY_HP; }
+    for (const d of this.dummies) if (d.sprite.y > height + 200) { d.sprite.setPosition(this.spawn.x, this.spawn.y - 60).setVelocity(0, 0); d.hp = d.maxHp; }
     this.tickDomain();
     if (this.combo && this.time.now - this.lastHitAt > COMBO_GAP_MS) { this.combo = 0; this.tweens.add({ targets: this.comboText, alpha: 0, duration: 250 }); }
 
