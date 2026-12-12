@@ -2,7 +2,14 @@ import { supabase } from "@/integrations/supabase/client";
 import type { RosterEntry, RoomState, WheelSlice } from "./lobby";
 import { PLAYERS_FOR, decideMatch, queueOrder } from "./lobby";
 
-export type CharacterId = "goku" | "naruto" | "luffy" | "frieren" | "jotaro" | "itadori";
+export type CharacterId =
+  | "goku"
+  | "naruto"
+  | "luffy"
+  | "frieren"
+  | "jotaro"
+  | "itadori"
+  | "sung";
 
 /**
  * Mensagens da sala. Na luta, `id` diz de qual lutador é (o anfitrião fala pelos bots) e `to`
@@ -24,6 +31,8 @@ export type NetMsg =
       hp: number;
       hm?: number;
       en: number;
+      /** Energia máxima (ausente = 100; o Sung tem 130). */
+      em?: number;
       form: string;
       /** Escudo levantado (0–1 = quanto resta); ausente = sem defesa. */
       gd?: number;
@@ -32,7 +41,13 @@ export type NetMsg =
     }
   | { t: "grab"; to: string; x: number; y: number }
   | { t: "release"; to: string; damage: number; dir: number }
-  | { t: "hit"; to: string; dmg: number; dir: number; knockback?: number }
+  /** Golpe em alguém (ou, com `sh`, numa sombra do Sung de `to`). */
+  | { t: "hit"; to: string; dmg: number; dir: number; knockback?: number; sh?: string }
+  /**
+   * Sombras do Sung de `id` (ausente = quem mandou): [id da sombra, tipo, x, y, textura, quadro,
+   * virada, vida]. Lista vazia = todas sumiram.
+   */
+  | { t: "sh"; id?: string; l: [string, string, number, number, string, number | string, 0 | 1, number][] }
   | { t: "ball"; id?: string; x: number; y: number; dir: number; size: number; form: string }
   | { t: "death"; id: string; deaths: number }
   /** Star Platinum: The World — todo mundo menos quem lançou para por `ms`. */

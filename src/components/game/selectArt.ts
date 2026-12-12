@@ -1,15 +1,18 @@
-import { SCREEN_IMAGES } from "@/game/fighterAssets";
-import type { CharacterId } from "@/game/net";
+import type { Pick } from "@/game/selection";
 
-/** Todas as artes da seleção (uma por destaque). */
-export const SELECT_ART: Record<CharacterId | "none", string> = {
-  none: SCREEN_IMAGES.select_new,
-  frieren: SCREEN_IMAGES.select_frieren,
-  naruto: SCREEN_IMAGES.select_naruto_new,
-  goku: SCREEN_IMAGES.select_goku_new,
-  luffy: SCREEN_IMAGES.select_luffy,
-  jotaro: SCREEN_IMAGES.select_jotaro,
-  itadori: SCREEN_IMAGES.select_itadori,
+/**
+ * Arte da seleção de cada destaque (public/fighters-v2/select/<id>.webp, 1672x941). Cada uma já
+ * traz as 3 cartas de cardsFor(destaque) nas mesmas posições.
+ */
+export const SELECT_ART: Record<Pick, string> = {
+  random: "/fighters-v2/select/random.webp",
+  naruto: "/fighters-v2/select/naruto.webp",
+  goku: "/fighters-v2/select/goku.webp",
+  luffy: "/fighters-v2/select/luffy.webp",
+  frieren: "/fighters-v2/select/frieren.webp",
+  jotaro: "/fighters-v2/select/jotaro.webp",
+  itadori: "/fighters-v2/select/itadori.webp",
+  sung: "/fighters-v2/select/sung.webp",
 };
 
 let preloaded = false;

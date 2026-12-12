@@ -9,10 +9,12 @@ import { FRIEREN_STRIPS, Frieren, frierenStripKey } from '../entities/Frieren';
 import { Luffy } from '../entities/Luffy';
 import { Jotaro } from '../entities/Jotaro';
 import { Itadori, type MeleeOpts } from '../entities/Itadori';
+import { Sung } from '../entities/Sung';
+import { Shadow } from '../entities/Shadow';
+import { SHADOWS, SHADOW_REVENGE_MS, SHADOW_TELEPORT, SUNG_FEET_Y, SUNG_SCALE, SUNG_SHEETS, pickShadowTarget, shadowDrain, shadowThink, sungKey, type ShadowFoe, type ShadowKind } from '../sungRules';
 import { DIVERGENT, DOMAIN, ITADORI_IMAGES, ITADORI_SHEETS, SLASH, divergentExtra, domainBackdrop, domainSlots, inDomainRange, itadoriFxKey, itadoriKey, slashTtlMs } from '../itadoriRules';
 import { COMBO_GAP_MS, ENERGY_ON_HIT, hitstopMs, outgoingDamage } from '../balance';
 import { TRAINING_DEFAULTS, applyPatch, fromPct, type TrainingCommand, type TrainingSettings } from '../training';
-import { KI_MAX } from '../forms';
 import { FreezeState, JOTARO_DEATH_PATHS, JOTARO_STRIP_PATHS, THE_WORLD, jotaroStripKey } from '../jotaroRules';
 import { MATCH_DEATH_LIMIT, remainingLives } from '../combatRules';
 import { AirJumps, AIR_JUMP_SPEED, TIRED_TINT, tiredVx } from '../airJumps';
@@ -37,7 +39,7 @@ export interface GameConfig {
   map?: string;
 }
 
-type Fighter = Player | Naruto | Luffy | Frieren | Jotaro | Itadori;
+type Fighter = Player | Naruto | Luffy | Frieren | Jotaro | Itadori | Sung;
 interface Target {
   hp: number;
   bounds(): Phaser.Geom.Rectangle;
@@ -46,12 +48,12 @@ interface Target {
 
 /** Monta o lutador de qualquer personagem (jogador ou bot). */
 function makeFighter(scene: Phaser.Scene, ch: CharacterId, x: number, y: number, controls: Controls): Fighter {
-  const C = ch === 'itadori' ? Itadori : ch === 'jotaro' ? Jotaro : ch === 'frieren' ? Frieren : ch === 'naruto' ? Naruto : ch === 'luffy' ? Luffy : Player;
+  const C = ch === 'sung' ? Sung : ch === 'itadori' ? Itadori : ch === 'jotaro' ? Jotaro : ch === 'frieren' ? Frieren : ch === 'naruto' ? Naruto : ch === 'luffy' ? Luffy : Player;
   return new C(scene, x, y, controls);
 }
 /** Textura inicial de um lutador visto pela rede (até chegar o primeiro estado). */
 function idleTexture(ch: CharacterId): string {
-  return ch === 'frieren' ? frierenStripKey('sleepy/idle') : ch === 'jotaro' ? jotaroStripKey('base', 'idle') : ch === 'itadori' ? itadoriKey('base', 'idle') : ch === 'naruto' ? 'naruto_idle' : ch === 'luffy' ? 'luffy_idle' : 'movement_walk';
+  return ch === 'sung' ? sungKey('base', 'idle') : ch === 'frieren' ? frierenStripKey('sleepy/idle') : ch === 'jotaro' ? jotaroStripKey('base', 'idle') : ch === 'itadori' ? itadoriKey('base', 'idle') : ch === 'naruto' ? 'naruto_idle' : ch === 'luffy' ? 'luffy_idle' : 'movement_walk';
 }
 /** Retângulo de corpo de um lutador (pés no y). */
 function fighterBounds(x: number, y: number): Phaser.Geom.Rectangle {
@@ -151,6 +153,7 @@ class Remote implements Target {
   hp = 150;
   maxHp = 150;
   energy = 0;
+  maxEn = 100;
   form = 'normal';
   /** Tempo parado do outro jogador (só visual aqui; quem congela de fato é o aparelho dele). */
   readonly frozen = new FreezeState();
@@ -179,6 +182,7 @@ class Remote implements Target {
     this.hp = m.hp;
     this.maxHp = m.hm ?? 150;
     this.energy = m.en;
+    this.maxEn = m.em ?? 100;
     this.form = m.form;
     this.guard = m.gd;
     this.dodging = m.dg === 1;
@@ -250,6 +254,67 @@ class BotFighter implements Target {
   }
 }
 
+/** Sombra do Sung de outro aparelho: só desenha o que chega; golpes nela vão para o dono. */
+class RemoteShadow implements Target {
+  sprite: Phaser.GameObjects.Sprite;
+  hp = 1;
+  /** Última vez que veio na lista (some se o dono parar de mandar). */
+  seen = 0;
+  private tx: number;
+  private ty: number;
+  constructor(private scene: Phaser.Scene, private link: PartyLink, readonly owner: string, readonly sid: string, readonly kind: ShadowKind, x: number, y: number) {
+    this.sprite = scene.add.sprite(x, y, `shadow_${kind}_idle`, 0).setScale(SUNG_SCALE).setOrigin(0.5, SUNG_FEET_Y / 300).setDepth(4.4);
+    this.tx = x;
+    this.ty = y;
+  }
+  apply(e: Extract<NetMsg, { t: 'sh' }>['l'][number], now: number) {
+    const [, , x, y, tex, fr, flip, hp] = e;
+    this.tx = x;
+    this.ty = y;
+    this.hp = hp;
+    this.seen = now;
+    if (this.scene.textures.exists(tex)) this.sprite.setTexture(tex, fr);
+    this.sprite.setFlipX(flip === 1);
+  }
+  step() {
+    this.sprite.x += (this.tx - this.sprite.x) * 0.45;
+    this.sprite.y += (this.ty - this.sprite.y) * 0.45;
+  }
+  bounds() {
+    const { w, h } = SHADOWS[this.kind].body;
+    return new Phaser.Geom.Rectangle(this.sprite.x - (w * SUNG_SCALE) / 2, this.sprite.y - h * SUNG_SCALE, w * SUNG_SCALE, h * SUNG_SCALE);
+  }
+  hit(dmg: number, dir: number, knockback = 260) {
+    if (this.hp <= 0) return;
+    this.link.send({ t: 'hit', to: this.owner, dmg, dir, knockback, sh: this.sid });
+    this.sprite.setTintFill(0xffffff);
+    this.scene.time.delayedCall(70, () => this.sprite.active && this.sprite.clearTint());
+  }
+  destroy() {
+    this.sprite.destroy();
+  }
+}
+
+/** Sombras de um Sung (jogador ou bot deste aparelho) e de quem elas se vingam. */
+class Squad {
+  shadows: Shadow[] = [];
+  revengeId: string | undefined;
+  revengeAt = -1e9;
+  /** A última lista mandada pela rede tinha sombras (para avisar quando esvaziar). */
+  sent = false;
+  private nextId = 0;
+  constructor(readonly owner: Sung, readonly ownerId: string, readonly enemies: () => Target[], readonly mine: boolean) {}
+  newId(): string {
+    return (this.nextId++).toString(36);
+  }
+  get live(): Shadow[] {
+    return this.shadows.filter((s) => s.alive);
+  }
+}
+
+/** Sombra (daqui ou de outro aparelho): não vira alvo da IA dos bots nem das outras sombras. */
+const isShadow = (t: Target) => t instanceof Shadow || t instanceof RemoteShadow;
+
 const SINGLE_HINTS: Record<CharacterId, string> = {
   naruto: 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda',
   luffy: 'Bazooka/Gatling/Sino · K Haki · G Gear Second',
@@ -257,12 +322,14 @@ const SINGLE_HINTS: Record<CharacterId, string> = {
   jotaro: 'investida / The World (K) / ORA (G) · K Star Platinum · G Ultimate',
   goku: 'ki (segure) · G SSJ · K Kaioken',
   itadori: 'Punho Divergente / Kokusen (Q de novo no impacto) / Domínio · K Shibuya · S descer',
+  sung: 'invocar sombras (Q de novo dispensa) · K Monarca Incompleto · G Monarca',
 };
 const FORM_TEXT: Record<string, string> = {
   staff: 'CAJADO', sleepy: 'SONOLENTA', awake: 'DESPERTA', sage: 'MODO SÁBIO', kyubi: '1 CAUDA',
   haki: 'HAKI', gear: 'GEAR SECOND', quick: 'STAR PLATINUM', ultimate: 'STAR PLATINUM · ULTIMATE',
-  shibuya: 'SHIBUYA', sukuna: 'RYOMEN SUKUNA',
+  shibuya: 'SHIBUYA', sukuna: 'RYOMEN SUKUNA', incompleto: 'MONARCA INCOMPLETO', monarca: 'MONARCA DAS SOMBRAS',
 };
+const SHADOW_NAME: Record<ShadowKind, string> = { soldado: 'SOLDADOS', igris: 'IGRIS', beru: 'BERU' };
 const BLUE = 0x3aa0ff;
 const RED = 0xff2a2a;
 
@@ -338,6 +405,10 @@ export class GameScene extends Phaser.Scene {
   private domain: DomainState | undefined;
   /** Área do domínio (montada na primeira vez que alguém expande). */
   private domainBuilt = false;
+  /** Sombras de cada Sung que este aparelho simula (eu e meus bots). */
+  private squads = new Map<Sung, Squad>();
+  /** Sombras dos Sungs de outros aparelhos (dono:id). */
+  private remoteShadows = new Map<string, RemoteShadow>();
 
   constructor() {
     super('GameScene');
@@ -353,6 +424,7 @@ export class GameScene extends Phaser.Scene {
     this.spectating = false; this.air = new AirJumps(); this.guard = new Guard(); this.dodge = new Dodge(); this.training = TRAINING_DEFAULTS;
     this.playerFrozen = new FreezeState();
     this.combo = 0; this.lastHitAt = -99999; this.hitstopUntil = 0; this.domain = undefined; this.domainBuilt = false;
+    this.squads = new Map(); this.remoteShadows = new Map();
     this.ko = false; this.ended = false;
   }
 
@@ -386,6 +458,9 @@ export class GameScene extends Phaser.Scene {
     // Itadori: tiras 256x300 (pés em 280), técnicas, efeitos, fundo do domínio e HUD.
     for (const sh of ITADORI_SHEETS) this.load.spritesheet(sh.key, sh.url, { frameWidth: sh.frameWidth, frameHeight: sh.frameHeight });
     for (const img of Object.values(ITADORI_IMAGES)) this.load.image(img.key, img.url);
+    // Sung e as sombras: tiras 256x300 (o golpe de espada do Igris é 448), pés em 280.
+    for (const sh of SUNG_SHEETS) this.load.spritesheet(sh.key, sh.url, { frameWidth: sh.frameWidth, frameHeight: sh.frameHeight });
+    this.load.image('hud_sung', '/fighters-v2/sung/hud.webp');
     this.load.image('ki_ball_magic','/fighters-v2/magic.webp');
     this.load.image('ki_ball_zoltraak','/fighters-v2/magic.webp');
     for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
@@ -410,6 +485,7 @@ export class GameScene extends Phaser.Scene {
     Luffy.createAnimations(this);
     Jotaro.createAnimations(this);
     Itadori.createAnimations(this);
+    Sung.createAnimations(this);
     this.makeDummyTexture();
 
     this.map = this.cfg.mode === 'multi' ? resolveMap(this.cfg.map) : findMap(this.cfg.map);
@@ -449,6 +525,7 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: star, scale: 1.8, alpha: 0, angle: 45, duration: 180, onComplete: () => star.destroy() });
       });
     }
+    if (this.player instanceof Sung) this.wireSung(this.player, this.myId, () => this.targets(), true);
     this.player.on('timestop', (ms: number) => this.timeStop(ms));
     this.player.on('no-ki', () => (this.hud.flash = 350));
     this.player.on('hint', (text: string) => this.showHint(text));
@@ -574,6 +651,15 @@ export class GameScene extends Phaser.Scene {
     if (!this.ko && !this.spectating) list.push(this.selfTarget);
     for (const r of this.remotes.values()) if (this.alive(r.id)) list.push(r);
     for (const b of this.bots.values()) if (b !== bot && !b.ko) list.push(b);
+    list.push(...this.enemyShadows(bot.f));
+    return list;
+  }
+
+  /** Sombras que `me` pode acertar: as dos outros Sungs daqui e as que chegam pela rede. */
+  private enemyShadows(me: Fighter): Target[] {
+    const list: Target[] = [];
+    for (const sq of this.squads.values()) if (sq.owner !== me) list.push(...sq.shadows.filter((s) => s.fighting));
+    for (const r of this.remoteShadows.values()) if (r.hp > 0) list.push(r);
     return list;
   }
 
@@ -604,6 +690,7 @@ export class GameScene extends Phaser.Scene {
       this.spawnKiBall(this.botBalls, x, y, dir, size, form).setData('owner', bot.id).setData('dmg', ballDamage(form, size));
       this.cfg.party?.link.send({ t: 'ball', id: bot.id, x, y, dir, size, form });
     });
+    if (f instanceof Sung) this.wireSung(f, bot.id, () => this.botTargets(bot), false);
     if (f instanceof Itadori) {
       f.inRange = () => this.botDomainTargets(bot).length;
       f.on('domain', () => this.botDomain(bot));
@@ -656,8 +743,9 @@ export class GameScene extends Phaser.Scene {
     }
     bot.controls.resetCombo();
     bot.lastHitAt = this.time.now;
+    if (bot.f instanceof Sung) this.noteRevenge(bot.f, dir);
     const ko = bot.f.takeHit(dmg, dir, kb);
-    if (!(bot.f instanceof Itadori)) bot.f.power.ki = Math.min(100, bot.f.power.ki + ENERGY_ON_HIT.taken);
+    if (!(bot.f instanceof Itadori)) bot.f.power.ki = Math.min(bot.f.power.maxKi, bot.f.power.ki + ENERGY_ON_HIT.taken);
     if (ko) this.knockOutBot(bot);
   }
 
@@ -726,6 +814,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     bot.ko = true;
+    if (f instanceof Sung) this.dismissSquad(f);
     f.die();
     const deaths = (this.deathsOf.get(bot.id) ?? 0) + 1;
     this.deathsOf.set(bot.id, deaths);
@@ -780,7 +869,7 @@ export class GameScene extends Phaser.Scene {
       if (bot.ko || this.ended || bot.held || !f.body) continue;
       const b = f.body as Phaser.Physics.Arcade.Body;
       const ground = b.blocked.down || b.touching.down;
-      const foes = this.botTargets(bot).map((t) => {
+      const foes = this.botTargets(bot).filter((t) => !isShadow(t)).map((t) => {
         const r = t.bounds();
         const human = t === this.selfTarget || t instanceof Remote;
         const id = t === this.selfTarget ? this.myId : t instanceof Remote || t instanceof BotFighter ? t.id : undefined;
@@ -790,6 +879,7 @@ export class GameScene extends Phaser.Scene {
         x: f.x, y: f.y, vy: b.velocity.y, ground, energy: f.energy, airLeft: bot.air.left,
         ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0,
         hurtMs: this.time.now - bot.lastHitAt, dodgeReady: bot.dodge.ready, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
+        maxEnergy: f.power.maxKi, ...(f instanceof Sung ? { squad: !!f.squad } : {}),
       },
         foes, { x0: floor.x0, x1: floor.x1, floorY: floor.y, onPlatform: this.onPlatform(f) });
       bot.controls.update();
@@ -851,7 +941,7 @@ export class GameScene extends Phaser.Scene {
   private grab() {
     const {x,y,facing} = this.player;
     const area = new Phaser.Geom.Rectangle(facing>0?x:x-85,y-92,85,83);
-    const target = this.targets().find(t=>t.hp>0 && Phaser.Geom.Rectangle.Overlaps(area,t.bounds()));
+    const target = this.targets().find(t=>t.hp>0 && !isShadow(t) && Phaser.Geom.Rectangle.Overlaps(area,t.bounds()));
     if(!target || this.ended || this.heldMs) return;
     this.grabbed=target;
     const tx=x+facing*44;
@@ -886,14 +976,17 @@ export class GameScene extends Phaser.Scene {
   /** Em quem o MEU lutador pode bater. */
   private targets(): Target[] {
     if (!this.cfg.party) return this.dummies;
-    return [...[...this.remotes.values()].filter((r) => this.alive(r.id)), ...[...this.bots.values()].filter((b) => !b.ko)];
+    return [...[...this.remotes.values()].filter((r) => this.alive(r.id)), ...[...this.bots.values()].filter((b) => !b.ko), ...this.enemyShadows(this.player)];
   }
 
   private onNet(m: NetMsg, from: string): void {
     if ('to' in m && typeof m.to === 'string' && m.to !== this.myId) {
       // Golpe num bot que eu controlo (sou o anfitrião).
       const bot = this.bots.get(m.to);
-      if (bot && m.t === 'hit') this.damageBot(bot, m.dmg, m.dir, m.knockback ?? 260);
+      if (bot && m.t === 'hit') {
+        if (m.sh) this.hitShadow(bot.f, m.sh, m.dmg, m.dir, m.knockback);
+        else this.damageBot(bot, m.dmg, m.dir, m.knockback ?? 260);
+      }
       return;
     }
     if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed && !this.dodge.on){
@@ -909,7 +1002,11 @@ export class GameScene extends Phaser.Scene {
       const id = m.id ?? from;
       if (!this.bots.has(id)) this.remotes.get(id)?.apply(m);
     }
-    else if (m.t === 'hit') this.damagePlayer(m.dmg, m.dir, m.knockback);
+    else if (m.t === 'hit') {
+      if (m.sh) this.hitShadow(this.player, m.sh, m.dmg, m.dir, m.knockback);
+      else this.damagePlayer(m.dmg, m.dir, m.knockback);
+    }
+    else if (m.t === 'sh') this.syncRemoteShadows(m.id ?? from, m.l);
     else if (m.t === 'ball') {
       const ball = this.spawnKiBall(this.remoteBalls, m.x, m.y, m.dir as 1 | -1, m.size, m.form);
       if (this.remotes.get(m.id ?? from)?.frozen.active) setBodyFrozen(ball, true);
@@ -948,9 +1045,10 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.controls.resetCombo(); this.releaseGrab(); this.freePlayer();
+    if (this.player instanceof Sung) this.noteRevenge(this.player, dir);
     const ko = this.player.takeHit(dmg, dir, knockback);
     // Apanhar também enche um pouco a energia (o Itadori só ganha acertando).
-    if (!(this.player instanceof Itadori)) this.player.power.ki = Math.min(100, this.player.power.ki + ENERGY_ON_HIT.taken);
+    if (!(this.player instanceof Itadori)) this.player.power.ki = Math.min(this.player.power.maxKi, this.player.power.ki + ENERGY_ON_HIT.taken);
     if (ko) this.knockOut();
   }
 
@@ -978,6 +1076,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.ko = true;
     this.controls.resetCombo(); this.releaseGrab(); this.freePlayer(); this.unfreezePlayer();
+    if (this.player instanceof Sung) this.dismissSquad(this.player);
     this.player.die();
     this.showHint('K.O.!');
     this.cameras.main.shake(250, 0.01);
@@ -1061,7 +1160,7 @@ export class GameScene extends Phaser.Scene {
         if (!this.ko) p.hp = fromPct(cmd.pct, p.maxHp, 1);
         break;
       case 'set-ki':
-        p.ki = fromPct(cmd.pct, KI_MAX);
+        p.ki = fromPct(cmd.pct, p.maxKi);
         break;
       case 'restore':
         if (!this.ko) p.restore();
@@ -1177,7 +1276,7 @@ export class GameScene extends Phaser.Scene {
   override update(_time: number, delta: number): void {
     this.controls.update();
     if (this.training.infiniteHp && !this.ko) this.player.power.hp = this.player.power.maxHp;
-    if (this.training.infiniteKi) this.player.power.ki = KI_MAX;
+    if (this.training.infiniteKi) this.player.power.ki = this.player.power.maxKi;
     this.invulnerable = Math.max(0, this.invulnerable - delta);
     if(this.heldMs>0){ if(delta>=this.heldMs)this.freePlayer(); else this.heldMs-=delta; }
     if (this.playerFrozen.tick(delta)) this.resumePlayer();
@@ -1200,6 +1299,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.guard.tick(delta, this.player.guardUp);
     this.stepBots(delta);
+    this.stepSquads(delta);
     if (this.ended && !this.ko) this.player.setVelocityX(0);
     if (!frozen && !this.heldMs && !this.ko && !this.ended && this.player instanceof Naruto) {
       for (const target of this.targets()) if (this.player.tryRasenganContact(target.bounds())) break;
@@ -1244,6 +1344,9 @@ export class GameScene extends Phaser.Scene {
     for (const d of this.dummies) { d.tick(delta); d.draw(); }
     const wasFrozen = [...this.remotes.values()].some((r) => r.frozen.active);
     for (const r of this.remotes.values()) r.step(delta);
+    for (const [k, r] of this.remoteShadows) {
+      if (this.time.now - r.seen > 1200) { r.destroy(); this.remoteShadows.delete(k); } else r.step();
+    }
     if (wasFrozen && ![...this.remotes.values()].some((r) => r.frozen.active)) {
       for (const ball of this.remoteBalls.getChildren()) setBodyFrozen(ball, false);
     }
@@ -1255,27 +1358,30 @@ export class GameScene extends Phaser.Scene {
       const state = (p: Fighter, id?: string): NetMsg => ({
         t: 's', ...(id ? { id } : {}), x: Math.round(p.x), y: Math.round(p.y), tex: p.frame.texture.key, fr: p.frame.name,
         flip: p.flipX, ox: p.originX, oy: p.originY, scale: p.scaleX, hp: p.hp, hm: p.power.maxHp, en: p.energy, form: p.form,
+        ...(p.power.maxKi !== 100 ? { em: p.power.maxKi } : {}),
         ...((p === this.player ? this.dodge : [...this.bots.values()].find((b) => b.f === p)?.dodge)?.on ? { dg: 1 as const } : {}),
         ...(p.guardUp ? { gd: Math.round((p === this.player ? this.guard : [...this.bots.values()].find((b) => b.f === p)?.guard ?? this.guard).pct * 100) / 100 } : {}),
       });
       if (!this.spectating) link.send(state(this.player));
       for (const b of this.bots.values()) if (b.f.visible) link.send(state(b.f, b.id));
+      this.sendShadows(link);
     }
 
     this.drawShields();
-    this.hud.update(this.player.hp, this.player.energy, this.player.form, delta, this.player.power.maxHp);
+    this.hud.update(this.player.hp, this.player.energy, this.player.form, delta, this.player.power.maxHp, this.player.power.maxKi);
     const hearts = (id: string) => '♥'.repeat(remainingLives(this.deathsOf.get(id) ?? 0)) || 'ELIMINADO';
     for (const p of this.panels) {
       const bot = this.bots.get(p.id), r = this.remotes.get(p.id);
       const name = this.roster.find((x) => x.id === p.id)?.name ?? '';
-      if (bot) p.hud.update(bot.f.hp, bot.f.energy, bot.f.form, delta, bot.f.power.maxHp);
-      else if (r) p.hud.update(r.hp, r.energy, r.form, delta, r.maxHp);
+      if (bot) p.hud.update(bot.f.hp, bot.f.energy, bot.f.form, delta, bot.f.power.maxHp, bot.f.power.maxKi);
+      else if (r) p.hud.update(r.hp, r.energy, r.form, delta, r.maxHp, r.maxEn);
       p.lives.setText(name + ' ' + hearts(p.id));
     }
     this.myLives?.setText('VOCÊ ' + hearts(this.myId));
     this.formText.setText(
       this.player.character === 'goku' ? FORM_LABEL[this.player.form as FormId]
       : this.player instanceof Itadori && this.player.divergent ? 'PUNHO DIVERGENTE'
+      : this.player instanceof Sung && this.player.squad ? [FORM_TEXT[this.player.form], 'SOMBRAS: ' + SHADOW_NAME[this.player.squad]].filter(Boolean).join(' · ')
       : FORM_TEXT[this.player.form] ?? '');
     this.stockText.setText('');
     if (this.hintTime > 0) {
@@ -1528,6 +1634,145 @@ export class GameScene extends Phaser.Scene {
     }
     this.cameras.main.setScroll(this.map ? -this.ox : 0, 0);
     this.cameras.main.flash(250, 40, 0, 0);
+  }
+
+  // ── Sung: sombras invocadas ────────────────────────────────────────────────
+
+  /** Liga o Q do Sung (jogador ou bot) às sombras que esta cena cria e controla. */
+  private wireSung(f: Sung, ownerId: string, enemies: () => Target[], mine: boolean): void {
+    const squad = new Squad(f, ownerId, enemies, mine);
+    this.squads.set(f, squad);
+    f.on('summon', (kind: ShadowKind, count: number) => this.summon(squad, kind, count));
+    f.on('dismiss', () => this.dismissSquad(f));
+  }
+
+  /** Sombras saem da poça na frente do Sung (as antigas se desfazem). */
+  private summon(squad: Squad, kind: ShadowKind, count: number): void {
+    const o = squad.owner;
+    this.dismissSquad(o);
+    const [lo, hi] = this.map ? this.arenaX : [20, this.scale.width - 20];
+    for (let i = 0; i < count; i++) {
+      const x = Phaser.Math.Clamp(o.x + o.facing * (70 + i * 60), lo + 30, hi - 30);
+      const s = new Shadow(this, x, o.y, kind, i, squad.newId(), o.facing);
+      this.addSolidColliders(s);
+      s.on('melee', (rect: Phaser.Geom.Rectangle, dmg: number, dir: number, kb: number) => {
+        for (const t of squad.enemies()) {
+          if (t.hp <= 0 || !Phaser.Geom.Rectangle.Overlaps(rect, t.bounds())) continue;
+          // Golpe das sombras não conta no combo do Sung (nem segura a tela).
+          if (squad.mine) this.strike(t, dmg, dir, kb, false, true);
+          else t.hit(outgoingDamage(dmg), dir, kb);
+        }
+      });
+      squad.shadows.push(s);
+    }
+    if (squad.mine) this.cameras.main.shake(120, 0.003);
+  }
+
+  /** Todas as sombras do Sung se desfazem (Q de novo, sem energia ou ele caiu). */
+  private dismissSquad(owner: Sung): void {
+    const squad = this.squads.get(owner);
+    if (!squad) return;
+    for (const s of squad.shadows) s.vanish();
+    owner.squad = undefined;
+  }
+
+  /** Apanhou: as sombras vão atrás de quem bateu (o mais perto do lado de onde veio o golpe). */
+  private noteRevenge(owner: Sung, dir: number): void {
+    const squad = this.squads.get(owner);
+    if (!squad?.live.length) return;
+    const foes = this.shadowFoes(squad).filter((f) => (f.x - owner.x) * dir <= 20);
+    const best = foes.sort((a, b) => Math.abs(a.x - owner.x) - Math.abs(b.x - owner.x))[0];
+    if (!best) return;
+    squad.revengeId = best.id;
+    squad.revengeAt = this.time.now;
+  }
+
+  /** Inimigos (lutadores, não sombras) que as sombras de um Sung enxergam. */
+  private shadowFoes(squad: Squad): ShadowFoe[] {
+    return squad.enemies().filter((t) => t.hp > 0 && !isShadow(t)).map((t, i) => {
+      const r = t.bounds();
+      const id = t === this.selfTarget ? this.myId : t instanceof Remote || t instanceof BotFighter ? t.id : 'alvo' + i;
+      return { id, x: r.centerX, y: r.bottom };
+    });
+  }
+
+  /** Golpe numa sombra minha (ou de um bot meu) que veio de outro aparelho. */
+  private hitShadow(owner: Fighter, sid: string, dmg: number, dir: number, kb = 260): void {
+    if (!(owner instanceof Sung)) return;
+    this.squads.get(owner)?.shadows.find((s) => s.sid === sid)?.hit(dmg, dir, kb);
+  }
+
+  /** IA, gasto de energia e volta para perto do dono, a cada quadro. */
+  private stepSquads(delta: number): void {
+    const { height } = this.scale;
+    for (const squad of this.squads.values()) {
+      const o = squad.owner;
+      squad.shadows = squad.shadows.filter((s) => s.active);
+      const live = squad.live;
+      o.squad = live[0]?.kind;
+      if (!live.length) continue;
+      // Quanto mais tempo em campo, mais mana vai embora; zerou, elas somem.
+      if (!this.ended) {
+        o.power.ki = Math.max(0, o.power.ki - shadowDrain(live.map((s) => s.kind), delta));
+        if (o.power.ki <= 0) {
+          this.dismissSquad(o);
+          if (squad.mine) this.showHint('Sem mana: as sombras se desfizeram');
+          continue;
+        }
+      }
+      const revenge = this.time.now - squad.revengeAt < SHADOW_REVENGE_MS ? squad.revengeId : undefined;
+      const target = o.hp > 0 && !this.ended ? pickShadowTarget({ x: o.x, y: o.y }, this.shadowFoes(squad), revenge) : undefined;
+      for (const s of live) {
+        if (s.y > height + 100 || Math.abs(s.x - o.x) > SHADOW_TELEPORT) {
+          s.warp(o.x - o.facing * 60, o.y - 30);
+          this.pool(s.x, o.y);
+        }
+        const b = s.body as Phaser.Physics.Arcade.Body;
+        const intent = shadowThink(s.kind, { x: s.x, y: s.y, ground: b.blocked.down || b.touching.down, ready: s.ready, slot: s.slot },
+          { x: o.x, y: o.y, facing: o.facing }, target);
+        s.step(delta, intent);
+      }
+    }
+  }
+
+  /** Poça de sombra no chão (quando uma sombra reaparece do lado do Sung). */
+  private pool(x: number, y: number): void {
+    if (!this.anims.exists('sung_fx:poca')) return;
+    const p = this.add.sprite(x, y, 'sung_fx_poca', 0).setScale(SUNG_SCALE).setOrigin(0.5, SUNG_FEET_Y / 300).setDepth(4.3).play('sung_fx:poca');
+    p.once('animationcomplete', () => p.destroy());
+  }
+
+  /** Manda as sombras de cada Sung daqui (lista vazia uma vez quando todas somem). */
+  private sendShadows(link: PartyLink): void {
+    for (const squad of this.squads.values()) {
+      if (squad.owner === this.player && this.spectating) continue;
+      const list = squad.shadows.filter((s) => s.active);
+      if (!list.length && !squad.sent) continue;
+      link.send({
+        t: 'sh', ...(squad.mine ? {} : { id: squad.ownerId }),
+        l: list.map((s) => [s.sid, s.kind, Math.round(s.x), Math.round(s.y), s.frame.texture.key, s.frame.name, s.flipX ? 1 : 0, s.alive ? Math.ceil(s.hp) : 0]),
+      });
+      squad.sent = list.length > 0;
+    }
+  }
+
+  /** Lista de sombras de um Sung de outro aparelho: cria, move e apaga as que sumiram. */
+  private syncRemoteShadows(owner: string, list: Extract<NetMsg, { t: 'sh' }>['l']): void {
+    if (this.bots.has(owner) || owner === this.myId) return;
+    const now = this.time.now;
+    const keep = new Set<string>();
+    for (const e of list) {
+      const key = owner + ':' + e[0];
+      keep.add(key);
+      let r = this.remoteShadows.get(key);
+      if (!r) {
+        const kind = (e[1] in SHADOWS ? e[1] : 'soldado') as ShadowKind;
+        r = new RemoteShadow(this, this.cfg.party!.link, owner, e[0], kind, e[2], e[3]);
+        this.remoteShadows.set(key, r);
+      }
+      r.apply(e, now);
+    }
+    for (const [key, r] of this.remoteShadows) if (key.startsWith(owner + ':') && !keep.has(key)) { r.destroy(); this.remoteShadows.delete(key); }
   }
 
   private showHint(text: string): void {

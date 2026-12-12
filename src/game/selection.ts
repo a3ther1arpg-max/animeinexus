@@ -1,7 +1,15 @@
 import type { CharacterId } from "./net";
 
-/** Ordem do carrossel da seleção (setas ◀ ▶). */
-export const ROSTER: CharacterId[] = ["naruto", "goku", "luffy", "frieren", "jotaro", "itadori"];
+/** Personagens jogáveis, na ordem da seleção. */
+export const ROSTER: CharacterId[] = [
+  "naruto",
+  "goku",
+  "luffy",
+  "frieren",
+  "jotaro",
+  "itadori",
+  "sung",
+];
 export const NAMES: Record<CharacterId, string> = {
   naruto: "NARUTO",
   goku: "GOKU",
@@ -9,34 +17,34 @@ export const NAMES: Record<CharacterId, string> = {
   frieren: "FRIEREN",
   jotaro: "JOTARO",
   itadori: "ITADORI",
+  sung: "SUNG JINWOO",
 };
 
+/** O que dá para destacar na seleção: um personagem ou a carta "?" (sorteia ao confirmar). */
+export type Pick = CharacterId | "random";
+/** Ordem das cartas (setas ◀ ▶): o aleatório vem primeiro, como na arte. */
+export const PICKS: Pick[] = ["random", ...ROSTER];
+export const PICK_NAMES: Record<Pick, string> = { random: "ALEATÓRIO", ...NAMES };
+
 /**
- * Páginas da faixa de 3 cartas, cada uma com sua arte pronta. A página 2 é a arte jotaro/select.webp
- * (Luffy, Frieren e Jotaro nas posições originais); a página 3 é itadori/select.webp.
+ * As 3 cartas mostradas com `pick` destacado: o destacado fica no meio, e nas pontas a faixa para
+ * (aleatório e Naruto mostram ? · Naruto · Goku; Itadori e Sung mostram Jotaro · Itadori · Sung).
+ * Cada destaque tem a sua arte pronta com exatamente essa faixa.
  */
-export const PAGES: [CharacterId, CharacterId, CharacterId][] = [
-  ["naruto", "goku", "luffy"],
-  ["goku", "luffy", "frieren"],
-  ["luffy", "frieren", "jotaro"],
-  ["frieren", "jotaro", "itadori"],
-];
-
-/** Página mostrada com `ch` destacado (cada arte pronta mostra uma faixa fixa). */
-export function pageFor(ch: CharacterId | null): number {
-  if (ch === "itadori") return 3;
-  if (ch === "jotaro") return 2;
-  if (ch === "luffy" || ch === "frieren") return 1;
-  return 0;
+export function cardsFor(pick: Pick | null): [Pick, Pick, Pick] {
+  const i = PICKS.indexOf(pick ?? "random");
+  const start = Math.max(0, Math.min(PICKS.length - 3, i - 1));
+  return PICKS.slice(start, start + 3) as [Pick, Pick, Pick];
 }
 
-/** Botão do canto: pula para a próxima página já destacando o personagem novo dela. */
-export function nextPagePick(page: number): CharacterId {
-  return (["frieren", "jotaro", "itadori", "naruto"] as const)[page] ?? "naruto";
+/** Setas: anda pelas cartas, com volta. */
+export function stepPick(pick: Pick | null, d: number): Pick {
+  const i = pick ? PICKS.indexOf(pick) : d > 0 ? -1 : 0;
+  return PICKS[(i + d + PICKS.length) % PICKS.length] ?? "random";
 }
 
-/** Setas: anda no carrossel inteiro, com volta. */
-export function stepRoster(ch: CharacterId | null, d: number): CharacterId {
-  const i = ROSTER.indexOf(ch ?? "goku");
-  return ROSTER[(i + d + ROSTER.length) % ROSTER.length] ?? "naruto";
+/** Confirma a escolha: o "?" vira um personagem sorteado. */
+export function resolvePick(pick: Pick, rng: () => number = Math.random): CharacterId {
+  if (pick !== "random") return pick;
+  return ROSTER[Math.floor(rng() * ROSTER.length)] ?? "naruto";
 }

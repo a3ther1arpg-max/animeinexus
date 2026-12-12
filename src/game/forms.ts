@@ -69,12 +69,14 @@ export const TRANSFORM_FRAMES = { to: [0, 1, 2, 3, 4, 5, 6, 7], back: [7, 8, 9, 
 export class PowerState {
   /** Vida máxima deste personagem (Itadori tem menos; o Sukuna volta com a dele cheia). */
   maxHp = HP_MAX;
+  /** Energia máxima (o Sung tem mais, para manter as sombras). */
+  maxKi = KI_MAX;
   hp = HP_MAX;
   ki = 0;
   form: FormId = 'normal';
 
   charge(deltaMs: number): void {
-    this.ki = Math.min(KI_MAX, this.ki + (KI_CHARGE_PER_SEC * deltaMs) / 1000);
+    this.ki = Math.min(this.maxKi, this.ki + (KI_CHARGE_PER_SEC * deltaMs) / 1000);
   }
 
   canGoSuperSaiyan(): boolean {
@@ -113,6 +115,6 @@ export class PowerState {
 
   restore(): void {
     this.hp = this.maxHp;
-    this.ki = KI_MAX;
+    this.ki = this.maxKi;
   }
 }

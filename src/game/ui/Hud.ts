@@ -24,6 +24,12 @@ const GEOMETRY: Record<CharacterId, Geometry> = {
     hp: { y0: 324, y1: 373, tl: 433, tr: 2068, bl: 403, br: 2021 },
     en: { y0: 417, y1: 467, tl: 397, tr: 1971, bl: 367, br: 1929 },
   },
+  // Medido na arte sung/hud.webp (2170x725): mesmo molde do Jotaro.
+  sung: {
+    panelW: 2170, top: 150, fitTexture: true,
+    hp: { y0: 325, y1: 374, tl: 433, tr: 2072, bl: 401, br: 2027 },
+    en: { y0: 418, y1: 470, tl: 396, tr: 1975, bl: 365, br: 1934 },
+  },
   luffy: {
     panelW: 1920,
     top: 130,
@@ -47,6 +53,7 @@ const ENERGY: Partial<Record<CharacterId, { label: string; color: number }>> = {
   luffy: { label: 'ENERGIA', color: 0x2f8cff },
   jotaro: { label: 'STAND', color: 0x8a5cff },
   itadori: { label: 'AMALDIÇOADA', color: 0x3aa0ff },
+  sung: { label: 'MANA', color: 0x9b4dff },
 };
 
 /** Ajusta as medidas à largura real da textura (para artes entregues em outro tamanho). */
@@ -114,7 +121,7 @@ export class Hud {
     this.g.fillRect(x + (b.tl + 4) * s, y + (b.y0 + 4) * s, (b.tr - b.tl) * p * s * 0.97, (b.y1 - b.y0) * 0.25 * s);
   }
 
-  update(hp: number, energy: number, form: string, delta: number, maxHp = HP_MAX): void {
+  update(hp: number, energy: number, form: string, delta: number, maxHp = HP_MAX, maxEn = 100): void {
     const geo = this.geo;
     this.g.clear();
     this.fill(geo.hp, 1, 0x10151a);
@@ -127,8 +134,10 @@ export class Hud {
       this.flash -= delta;
       enColor = 0xff4444;
     }
-    this.fill(geo.en, energy / 100, enColor);
+    this.fill(geo.en, energy / maxEn, enColor);
     this.hpText.setText(`VIDA ${Math.ceil(hp)}`);
-    this.enText.setText(`${ENERGY[this.ch]?.label ?? 'KI'} ${Math.floor(energy)}%`);
+    // Energia padrão em %; quem tem mais que 100 (Sung) mostra o número e o máximo.
+    const label = ENERGY[this.ch]?.label ?? 'KI';
+    this.enText.setText(maxEn === 100 ? `${label} ${Math.floor(energy)}%` : `${label} ${Math.floor(energy)}/${maxEn}`);
   }
 }

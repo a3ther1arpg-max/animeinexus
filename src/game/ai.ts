@@ -79,6 +79,10 @@ export interface BotView {
   hurtMs?: number;
   /** Esquiva (E) pronta. */
   dodgeReady?: boolean;
+  /** Energia máxima (Sung tem 130). */
+  maxEnergy?: number;
+  /** Sung: sombras em campo (o Q de novo dispensaria). */
+  squad?: boolean;
 }
 export interface FoeView {
   x: number;
@@ -281,6 +285,19 @@ const KITS: Record<
     // Energia amaldiçoada só sobe acertando: carregar com C não adianta.
     charges: false,
   },
+  // Sung: invoca as sombras da forma (Q) e deixa elas lutarem; vira Monarca com energia sobrando.
+  sung: {
+    specials: {
+      base: { min: 0, max: 520, ground: true, energy: 30 },
+      incompleto: { min: 0, max: 520, ground: true, energy: 45 },
+      monarca: { min: 0, max: 520, ground: true, energy: 55 },
+    },
+    forms: [
+      { from: "base", key: "ssj", energy: 100 },
+      { from: "base", key: "kaioken", energy: 60 },
+    ],
+    charges: true,
+  },
 };
 
 /**
@@ -364,7 +381,7 @@ export class BotBrain {
     }
     const foe = this.pickFoe(now, me, foes);
     if (!foe) {
-      if (kit.charges && me.ground && me.energy < 100) c.hold("charge", true);
+      if (kit.charges && me.ground && me.energy < (me.maxEnergy ?? 100)) c.hold("charge", true);
       return;
     }
     const dx = foe.x - me.x,
@@ -511,6 +528,7 @@ export class BotBrain {
   /** Regras extras do Q: o Punho Divergente só liga (não desliga). */
   private wantsSpecial(ch: CharacterId, form: string, me: BotView): boolean {
     if (ch === "itadori" && form === "base") return !me.divergent;
+    if (ch === "sung") return !me.squad;
     return true;
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CharacterId } from "@/game/net";
-import { NAMES, PAGES, nextPagePick, pageFor, stepRoster } from "@/game/selection";
+import { PICK_NAMES, cardsFor, resolvePick, stepPick, type Pick } from "@/game/selection";
 import { SELECT_ART, preloadSelectArt } from "./selectArt";
 
 /** Caixa 16:9 que cabe na tela; filhos posicionados em %. */
@@ -20,12 +20,11 @@ export function CharacterPicker({
   onBack?: () => void;
   title?: string;
 }) {
-  const [ch, setCh] = useState<CharacterId | null>(null);
+  const [ch, setCh] = useState<Pick | null>(null);
   const hot = "absolute cursor-pointer";
-  const page = pageFor(ch);
-  const next = nextPagePick(page);
   useEffect(preloadSelectArt, []);
-  const shown = ch ?? "none";
+  // Sem destaque ainda: a arte do aleatório (mesma faixa de cartas), com o Select desligado.
+  const shown: Pick = ch ?? "random";
   return (
     <Stage>
       {/* Todas as artes ficam montadas e já decodificadas; só a do destaque aparece (sem piscar). */}
@@ -34,7 +33,7 @@ export function CharacterPicker({
           key={k}
           src={SELECT_ART[k]}
           alt={
-            k === shown ? (ch ? `Seleção: ${NAMES[ch]} destacado` : "Seleção de personagem") : ""
+            k === shown ? (ch ? `Seleção: ${PICK_NAMES[ch]} destacado` : "Seleção de personagem") : ""
           }
           aria-hidden={k !== shown}
           decoding="async"
@@ -43,36 +42,33 @@ export function CharacterPicker({
           draggable={false}
         />
       ))}
-      {PAGES[page]!.map((c, i) => (
+      {cardsFor(ch).map((c, i) => (
         <button
           key={c}
-          aria-label={NAMES[c]}
+          aria-label={PICK_NAMES[c]}
           aria-pressed={ch === c}
           className={`${hot} ${SLOT_CLASS[i]} top-[37.5%] h-[22.5%] w-[11.8%] rounded-sm transition-shadow ${ch === c ? "select-glow" : ""}`}
           onClick={() => setCh(c)}
         />
       ))}
-      <button className="game-btn-sm absolute right-[2%] top-[3%] z-10" onClick={() => setCh(next)}>
-        {NAMES[next]}
-      </button>
       <button
         aria-label="Anterior"
         className={`${hot} left-[27%] top-[44%] h-[10%] w-[4%]`}
-        onClick={() => setCh((c) => stepRoster(c, -1))}
+        onClick={() => setCh((c) => stepPick(c, -1))}
       />
       <button
         aria-label="Próximo"
         className={`${hot} left-[69.5%] top-[44%] h-[10%] w-[4%]`}
-        onClick={() => setCh((c) => stepRoster(c, 1))}
+        onClick={() => setCh((c) => stepPick(c, 1))}
       />
       <button
         aria-label="Select"
         disabled={!ch}
         className={`${hot} left-[36.5%] top-[77.5%] h-[12.5%] w-[27%] disabled:cursor-not-allowed`}
-        onClick={() => ch && onPick(ch)}
+        onClick={() => ch && onPick(resolvePick(ch))}
       />
       <p className="absolute top-[64%] w-full text-center font-game text-[3.4vmin] text-game-gold drop-shadow-[0_2px_0_oklch(0.2_0.05_30)]">
-        {ch ? NAMES[ch] : (title ?? "Escolha seu personagem")}
+        {ch ? PICK_NAMES[ch] : (title ?? "Escolha seu personagem")}
       </p>
       {onBack && (
         <button className="game-btn-sm absolute left-[2%] top-[3%] z-10" onClick={onBack}>

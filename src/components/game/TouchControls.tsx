@@ -56,6 +56,7 @@ const TRANSFORM_LABELS: Record<CharacterId, [string, string]> = {
   naruto: ["Modo Sábio", "Modo 1 cauda"],
   luffy: ["Haki", "Gear Second"],
   itadori: ["Shibuya", "Sukuna (ao cair com 100%)"],
+  sung: ["Monarca Incompleto", "Monarca das Sombras"],
 };
 
 /** Margem do aparelho (env(safe-area-inset-*), 0 sem entalhe) + o respiro original em vmin. */

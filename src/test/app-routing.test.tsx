@@ -3,7 +3,8 @@ import { createRouter, rootRouteId } from "@tanstack/react-router";
 import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { SCREEN_IMAGES } from "@/game/fighterAssets";
+import { SELECT_ART } from "@/components/game/selectArt";
+import { ROSTER } from "@/game/selection";
 import { CharacterPicker } from "@/components/game/CharacterPicker";
 import { routeTree } from "@/routeTree.gen";
 
@@ -21,17 +22,30 @@ describe("App routing", () => {
 
 describe("Character selection", () => {
   it("uses the supplied highlight artwork for each fighter", () => {
-    const view = render(<CharacterPicker onPick={() => {}} />);
+    const picked: string[] = [];
+    const view = render(<CharacterPicker onPick={(c) => picked.push(c)} />);
     // Todas as artes ficam montadas; a do destaque é a única visível.
     const shown = () => view.container.querySelector("img:not(.invisible)");
+    expect(shown()?.getAttribute("src")).toBe(SELECT_ART.random);
 
     fireEvent.click(view.getByRole("button", { name: "NARUTO" }));
-    expect(shown()?.getAttribute("src")).toBe(SCREEN_IMAGES.select_naruto_new);
+    expect(shown()?.getAttribute("src")).toBe(SELECT_ART.naruto);
 
     fireEvent.click(view.getByRole("button", { name: "GOKU" }));
-    expect(shown()?.getAttribute("src")).toBe(SCREEN_IMAGES.select_goku_new);
+    expect(shown()?.getAttribute("src")).toBe(SELECT_ART.goku);
 
     fireEvent.click(view.getByRole("button", { name: "LUFFY" }));
-    expect(shown()?.getAttribute("src")).toBe(SCREEN_IMAGES.select_luffy);
+    expect(shown()?.getAttribute("src")).toBe(SELECT_ART.luffy);
+
+    fireEvent.click(view.getByRole("button", { name: "Select" }));
+    expect(picked).toEqual(["luffy"]);
+  });
+
+  it("the random card starts a real fighter", () => {
+    const picked: string[] = [];
+    const view = render(<CharacterPicker onPick={(c) => picked.push(c)} />);
+    fireEvent.click(view.getByRole("button", { name: "ALEATÓRIO" }));
+    fireEvent.click(view.getByRole("button", { name: "Select" }));
+    expect(ROSTER).toContain(picked[0]);
   });
 });

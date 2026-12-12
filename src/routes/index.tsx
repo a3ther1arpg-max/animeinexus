@@ -13,10 +13,10 @@ import { TRAINING_GROUND } from "@/game/maps";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro e Itadori" },
-      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren, Jotaro e Itadori: treino solo, 1v1 e batalha de 4 online." },
-      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro e Itadori" },
-      { property: "og:description", content: "Treino solo, 1v1 e 1v1v1v1 online entre Goku, Naruto, Luffy, Frieren, Jotaro e Itadori." },
+      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro, Itadori e Sung Jinwoo" },
+      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren, Jotaro, Itadori e Sung Jinwoo: treino solo, 1v1 e batalha de 4 online." },
+      { property: "og:title", content: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro, Itadori e Sung Jinwoo" },
+      { property: "og:description", content: "Treino solo, 1v1 e 1v1v1v1 online entre Goku, Naruto, Luffy, Frieren, Jotaro, Itadori e Sung Jinwoo." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
