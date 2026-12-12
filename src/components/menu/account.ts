@@ -1,6 +1,7 @@
 // Conta do jogador: convidado (só neste navegador) ou Google (o perfil vai junto para a conta).
 import { useSyncExternalStore } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { lovable } from "@/integrations/lovable";
 import {
   HISTORY_MAX,
   codeFromUserId,
@@ -143,11 +144,18 @@ export function updateProfile(fn: (p: Profile) => Profile) {
 export const myNick = () => getAccount().profile.nick;
 
 export async function signInWithGoogle(): Promise<string | null> {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
-    options: { redirectTo: window.location.origin },
-  });
-  return error ? error.message : null;
+  try {
+    const result = await lovable.auth.signInWithOAuth("google", {
+      redirect_uri: window.location.origin,
+    });
+    if (result.error) return result.error.message;
+    // A sessão é entregue pelo helper e observada pelo listener já existente.
+    // No fluxo de página inteira, aguarde o retorno sem simular uma sessão.
+    if (result.redirected) return null;
+    return null;
+  } catch {
+    return "Não foi possível abrir o login. Tente novamente.";
+  }
 }
 
 export async function signOut() {

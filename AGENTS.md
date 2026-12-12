@@ -29,6 +29,7 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 - Phaser game code lives in src/game and is loaded via dynamic import in useEffect; Phaser touches window so it must never run during SSR.
+- Settings Google sign-in uses the generated Lovable Cloud OAuth helper with a public same-origin return URL; the existing account listener owns session updates so preview and published sign-in share one flow.
 - Preserve imported generated sprite metadata verbatim; validate animation rows in the game adapter so regeneration does not erase type safety.
 - Load game media through committed asset pointers so sprite updates use immutable CDN URLs.
 - Apply individually uploaded animation strips through spriteOverrides with shared foot/body anchors; leave unrelated animations and generated form metadata unchanged.

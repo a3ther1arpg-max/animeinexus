@@ -1,5 +1,10 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+
+const googleLogin = vi.hoisted(() => vi.fn());
+vi.mock("@/integrations/lovable", () => ({
+  lovable: { auth: { signInWithOAuth: googleLogin } },
+}));
 
 // Sem rede nos testes: o Supabase vira um dublê sem sessão.
 vi.mock("@/integrations/supabase/client", () => {
@@ -47,6 +52,24 @@ describe("main menu", () => {
 });
 
 describe("settings", () => {
+  it("the existing Google button opens managed login on the public origin", async () => {
+    googleLogin.mockResolvedValueOnce({ redirected: true });
+    const view = render(<Settings onBack={() => {}} />);
+    fireEvent.click(view.getByRole("button", { name: "CONTA E USUÁRIO" }));
+    fireEvent.click(view.getByRole("button", { name: "ENTRAR COM GOOGLE" }));
+    await waitFor(() => expect(googleLogin).toHaveBeenCalledWith("google", {
+      redirect_uri: window.location.origin,
+    }));
+  });
+
+  it("shows login errors without leaving settings", async () => {
+    googleLogin.mockResolvedValueOnce({ error: new Error("Acesso cancelado") });
+    const view = render(<Settings onBack={() => {}} />);
+    fireEvent.click(view.getByRole("button", { name: "CONTA E USUÁRIO" }));
+    fireEvent.click(view.getByRole("button", { name: "ENTRAR COM GOOGLE" }));
+    await waitFor(() => expect(view.getByText("Login com Google indisponível: Acesso cancelado")).toBeTruthy());
+  });
+
   it("rebinding a key saves it for the game", () => {
     localStorage.clear();
     const view = render(<Settings onBack={() => {}} />);
