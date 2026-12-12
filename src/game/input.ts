@@ -1,26 +1,20 @@
 import * as Phaser from "phaser";
 
+import { EXTRA_KEYS, loadKeys, type KeyAction } from "./settings";
 import { consumeTouchPress, touchState, type Action } from "./touch";
 export { touchState, type Action };
 
-const KEYMAP: Record<Action, string[]> = {
-  left: ["LEFT", "A"],
-  right: ["RIGHT", "D"],
-  jump: ["SPACE", "UP", "W"],
-  run: ["SHIFT"],
-  charge: ["C"],
-  shoot: ["Q"],
-  punch: [],
-  ssj: ["G"],
-  kaioken: ["K"],
-  restore: ["H"],
-  // S / seta para baixo: desce de plataformas flutuantes.
-  drop: ["S", "DOWN"],
-  // F segurado: escudo de defesa na frente do lutador.
-  block: ["F"],
-  // E: esquiva intangível (escapa de combo), com recarga.
-  dodge: ["E"],
-};
+/** Teclas de cada ação (salvas em Configurações → Controles); o soco é o clique esquerdo. */
+function keyCodes(): Record<Action, number[]> {
+  const keys = loadKeys();
+  const used = new Set(Object.values(keys).flat());
+  const out = { punch: [] as number[], ...keys } as Record<Action, number[]>;
+  for (const [a, extra] of Object.entries(EXTRA_KEYS) as [KeyAction, number[]][]) {
+    out[a] = [...out[a], ...extra.filter((k) => !used.has(k))];
+  }
+  return out;
+}
+
 
 /** O que um lutador lê para agir: teclado/toque do jogador ou a IA de um bot. */
 export interface Controls {
@@ -75,16 +69,16 @@ export class KeyboardControls implements Controls {
     scene.events.once("destroy", cleanup);
     const kb = scene.input.keyboard;
     if (!kb) throw new Error("Keyboard input is unavailable");
-    const K = Phaser.Input.Keyboard.KeyCodes as unknown as Record<string, number>;
+    const codes = keyCodes();
     this.keys = Object.fromEntries(
-      (Object.keys(KEYMAP) as Action[]).map((a) => [a, KEYMAP[a].map((k) => kb.addKey(K[k] ?? 0))]),
+      (Object.keys(codes) as Action[]).map((a) => [a, codes[a].map((k) => kb.addKey(k))]),
     ) as Record<Action, Phaser.Input.Keyboard.Key[]>;
   }
 
   update(): void {
     this.prev = this.now;
     this.now = {};
-    for (const a of Object.keys(KEYMAP) as Action[]) {
+    for (const a of Object.keys(this.keys) as Action[]) {
       const tapped = consumeTouchPress(a);
       if (a === "punch" && tapped) this.attackUntil = performance.now() + 480;
       this.now[a] = tapped || touchState[a] || this.keys[a].some((k) => k.isDown);

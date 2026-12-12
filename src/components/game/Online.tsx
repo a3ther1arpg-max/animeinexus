@@ -23,6 +23,7 @@ import {
   type WheelSlice,
 } from "@/game/lobby";
 import { NAMES } from "@/game/selection";
+import { myNick } from "@/components/menu/account";
 import { CharacterPicker, Stage } from "./CharacterPicker";
 import { MapPicker } from "./MapPicker";
 import { MapRoulette } from "./MapRoulette";
@@ -35,16 +36,28 @@ export interface Started {
 }
 type StartMsg = Extract<NetMsg, { t: "start" }>;
 
-const playerName = () => `Jogador ${100 + Math.floor(Math.random() * 900)}`;
+const playerName = () => myNick();
 const net = () => import("@/game/net");
 
-function Backdrop({ children }: { children: React.ReactNode }) {
+/** Cria (hosting) ou entra numa sala personalizada pelo código. */
+export async function openRoom(hosting: boolean, code = ""): Promise<RoomSession> {
+  const n = await net();
+  const c = hosting ? n.makeRoomCode() : code.trim().toUpperCase();
+  const link = await n.joinParty("room-" + c, { name: playerName() }, c);
+  return { link, host: hosting, code: c };
+}
+
+/** Fundos: "Jogar" (fila 1v1 / 4 jogadores) e "Sala personalizada". */
+export const JOGAR_BG = "/menu/jogar.webp";
+export const SALA_BG = "/menu/sala.webp";
+
+function Backdrop({ children, bg = SCREEN_IMAGES.arena }: { children: React.ReactNode; bg?: string }) {
   return (
     <Stage>
       <img
-        src={SCREEN_IMAGES.arena}
+        src={bg}
         alt=""
-        className="absolute inset-0 h-full w-full object-cover brightness-[0.4]"
+        className="absolute inset-0 h-full w-full object-cover brightness-[0.5]"
       />
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-[3%] px-4 text-center">
         {children}
@@ -61,17 +74,17 @@ const Info = ({ children }: { children: React.ReactNode }) => (
   <p className="min-h-6 font-game text-[2.6vmin] text-background">{children}</p>
 );
 
-/** Multijogador: 1v1 aleatório, 4 jogadores aleatório ou sala personalizada. */
+/** Jogar: 1v1 aleatório ou 4 jogadores aleatório (a sala personalizada fica no menu). */
 export function OnlineMenu({
   onPick,
   onBack,
 }: {
-  onPick: (m: "duel" | "ffa" | "custom") => void;
+  onPick: (m: "duel" | "ffa") => void;
   onBack: () => void;
 }) {
   return (
-    <Backdrop>
-      <Title>MULTIJOGADOR</Title>
+    <Backdrop bg={JOGAR_BG}>
+      <Title>JOGAR ONLINE</Title>
       <button className="game-btn w-[46%]" onClick={() => onPick("duel")}>
         1v1 ONLINE
       </button>
@@ -83,12 +96,6 @@ export function OnlineMenu({
       </button>
       <p className="-mt-[2%] font-game text-[2vmin] text-background/80">
         4 jogadores aleatórios · mapa aleatório · sobra 1
-      </p>
-      <button className="game-btn w-[46%]" onClick={() => onPick("custom")}>
-        SALA PERSONALIZADA
-      </button>
-      <p className="-mt-[2%] font-game text-[2vmin] text-background/80">
-        código para os amigos · vagas com bots
       </p>
       <button className="game-btn-sm" onClick={onBack}>
         ← Menu
@@ -291,7 +298,7 @@ export function Queue({
     );
   }
   return (
-    <Backdrop>
+    <Backdrop bg={JOGAR_BG}>
       <Title>{mode === "duel" ? "1v1 ONLINE" : "1v1v1v1 ONLINE"}</Title>
       {phase === "search" && (
         <>
@@ -370,10 +377,7 @@ export function CustomRoom({
       setBusy(true);
       setError("");
       try {
-        const n = await net();
-        const c = hosting ? n.makeRoomCode() : code.trim().toUpperCase();
-        const link = await n.joinParty("room-" + c, { name: playerName() }, c);
-        onSession({ link, host: hosting, code: c });
+        onSession(await openRoom(hosting, code));
       } catch (e) {
         console.warn("[online] sala falhou", e);
         setError("Não deu para conectar. Tente de novo.");
@@ -382,7 +386,7 @@ export function CustomRoom({
       }
     };
     return (
-      <Backdrop>
+      <Backdrop bg={SALA_BG}>
         <Title>SALA PERSONALIZADA</Title>
         <button className="game-btn" disabled={busy} onClick={() => void open(true)}>
           CRIAR SALA
@@ -542,7 +546,7 @@ function RoomLobby({
 
   if (error)
     return (
-      <Backdrop>
+      <Backdrop bg={SALA_BG}>
         <Title>SALA {session.code}</Title>
         <Info>{error}</Info>
         <button className="game-btn-sm" onClick={leave}>
@@ -566,7 +570,7 @@ function RoomLobby({
   }
   if (!room)
     return (
-      <Backdrop>
+      <Backdrop bg={SALA_BG}>
         <Title>SALA {session.code}</Title>
         <Info>Entrando na sala…</Info>
         <button className="game-btn-sm" onClick={leave}>
@@ -621,9 +625,9 @@ function RoomLobby({
   return (
     <Stage>
       <img
-        src={SCREEN_IMAGES.arena}
+        src={SALA_BG}
         alt=""
-        className="absolute inset-0 h-full w-full object-cover brightness-[0.35]"
+        className="absolute inset-0 h-full w-full object-cover brightness-[0.45]"
       />
       <div className="absolute inset-0 flex gap-[3%] p-[4%]">
         <div className="flex w-[42%] flex-col gap-[2.2%]">
@@ -709,7 +713,7 @@ function RoomLobby({
 
 function Waiting({ code, text, onLeave }: { code: string; text: string; onLeave: () => void }) {
   return (
-    <Backdrop>
+    <Backdrop bg={SALA_BG}>
       <Title>SALA {code}</Title>
       <Info>{text}</Info>
       <button className="game-btn-sm" onClick={onLeave}>

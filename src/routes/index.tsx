@@ -1,14 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import type { CharacterId, PartyGame } from "@/game/net";
 import { TouchControls } from "@/components/game/TouchControls";
 import { TrainingPanel } from "@/components/game/TrainingPanel";
 import { MapPicker } from "@/components/game/MapPicker";
 import { CharacterPicker, Stage } from "@/components/game/CharacterPicker";
 import { preloadSelectArt } from "@/components/game/selectArt";
-import { CustomRoom, OnlineMenu, Queue, type RoomSession, type Started } from "@/components/game/Online";
+import { CustomRoom, OnlineMenu, Queue, openRoom, type RoomSession, type Started } from "@/components/game/Online";
 import { TRAINING_GROUND } from "@/game/maps";
+import { MainMenu, type MenuChoice } from "@/components/menu/MainMenu";
+import { Settings } from "@/components/menu/Settings";
+import { InviteToast } from "@/components/menu/Friends";
+import { sendInvite, setStatus, startSocial } from "@/components/menu/social";
+import { updateProfile } from "@/components/menu/account";
+import { addMatch, type MatchMode } from "@/game/profile";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -34,6 +39,7 @@ type Screen =
   | { s: "queue-pick"; mode: "duel" | "ffa" }
   | { s: "queue"; mode: "duel" | "ffa"; ch: CharacterId }
   | { s: "room" }
+  | { s: "settings" }
   | { s: "game"; mode: Mode; ch: CharacterId; party?: PartyGame; map?: string; online?: Online };
 
 function Index() {
@@ -45,9 +51,51 @@ function Index() {
     room?.link.close();
     setRoom(null);
   };
+  useWarmUp();
+  const [notice, setNotice] = useState("");
+  useEffect(() => startSocial(), []);
+  useEffect(() => setStatus(screen.s === "game" ? "jogando" : "menu"), [screen.s]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(""), 4000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+  const fromMenu = (c: MenuChoice) => {
+    if (c !== "settings") goImmersive();
+    setScreen(c === "play" ? { s: "online" } : c === "offline" ? { s: "select" } : c === "room" ? { s: "room" } : { s: "settings" });
+  };
+  /** Convidar um amigo: usa a sala aberta (se eu for o anfitrião) ou cria uma, e manda o código. */
+  const invite = async (friend: string) => {
+    try {
+      let session = room;
+      if (!session || !session.host) {
+        room?.link.close();
+        session = await openRoom(true);
+        setRoom(session);
+      }
+      sendInvite(friend, session.code);
+      setScreen({ s: "room" });
+      setNotice("Convite enviado! Esperando o amigo entrar na sala.");
+    } catch (e) {
+      console.warn("[amigos] convite falhou", e);
+      setNotice("Não deu para criar a sala. Tente de novo.");
+    }
+  };
+  /** Aceitou um convite: sai da sala atual (se houver) e entra na do amigo. */
+  const acceptInvite = async (code: string) => {
+    try {
+      room?.link.close();
+      setRoom(await openRoom(false, code));
+      setScreen({ s: "room" });
+    } catch (e) {
+      console.warn("[amigos] entrar na sala falhou", e);
+      setNotice("Não deu para entrar na sala do amigo.");
+    }
+  };
   return (
     <main className="relative flex h-dvh w-screen items-center justify-center overflow-hidden bg-foreground">
-      {screen.s === "menu" && <Menu onPick={(mode) => setScreen(mode === "single" ? { s: "select" } : { s: "online" })} />}
+      {screen.s === "menu" && <MainMenu onPick={fromMenu} onInvite={(c) => void invite(c)} />}
+      {screen.s === "settings" && <Settings onBack={() => setScreen({ s: "menu" })} />}
       {screen.s === "select" && <CharacterPicker onBack={() => setScreen({ s: "menu" })} onPick={(ch) => setScreen({ s: "maps", ch })} />}
       {screen.s === "maps" && (
         <MapPicker
@@ -57,7 +105,7 @@ function Index() {
         />
       )}
       {screen.s === "online" && (
-        <OnlineMenu onBack={() => setScreen({ s: "menu" })} onPick={(m) => setScreen(m === "custom" ? { s: "room" } : { s: "queue-pick", mode: m })} />
+        <OnlineMenu onBack={() => setScreen({ s: "menu" })} onPick={(m) => setScreen({ s: "queue-pick", mode: m })} />
       )}
       {screen.s === "queue-pick" && (
         <CharacterPicker
@@ -75,7 +123,7 @@ function Index() {
           onSession={setRoom}
           onBack={() => {
             closeRoom();
-            setScreen({ s: "online" });
+            setScreen({ s: "menu" });
           }}
           onStart={(s) => play("custom", s)}
         />
@@ -87,6 +135,21 @@ function Index() {
           party={screen.party}
           map={screen.map}
           online={screen.online}
+          onResult={(won, winner) => {
+            const me = screen.party?.link.me;
+            const mode: MatchMode = screen.online === "duel" ? "1v1" : screen.online === "ffa" ? "4p" : screen.online === "custom" ? "sala" : "offline";
+            updateProfile((p) =>
+              addMatch(p, {
+                at: Date.now(),
+                mode,
+                ch: screen.ch,
+                won,
+                winner: won ? "" : winner,
+                foes: (screen.party?.roster ?? []).filter((r) => r.id !== me).map((r) => ({ name: r.name, ch: r.ch })),
+                ...(screen.map ? { map: screen.map } : {}),
+              }),
+            );
+          }}
           onAgain={() => {
             // Partida online acabou: sala personalizada volta para a sala; fila entra de novo.
             if (screen.online === "custom") setScreen({ s: "room" });
@@ -98,9 +161,15 @@ function Index() {
           onExit={() => {
             if (screen.online === "custom") closeRoom();
             else screen.party?.link.close();
-            setScreen({ s: screen.mode === "multi" ? "online" : "menu" });
+            setScreen({ s: screen.mode === "multi" && screen.online !== "custom" ? "online" : "menu" });
           }}
         />
+      )}
+      {screen.s !== "game" && <InviteToast onAccept={(c) => void acceptInvite(c)} />}
+      {notice && (
+        <p className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] left-1/2 z-50 -translate-x-1/2 rounded-lg border-2 border-game-gold bg-[oklch(0.15_0.05_265/0.95)] px-4 py-2 font-game text-lg tracking-wide text-background">
+          {notice}
+        </p>
       )}
     </main>
   );
@@ -126,26 +195,17 @@ function useWarmUp() {
   }, []);
 }
 
-function Menu({ onPick }: { onPick: (m: Mode) => void }) {
-  useWarmUp();
-  const pick = (m: Mode) => { goImmersive(); onPick(m); };
-  return (
-    <Stage>
-      <img src={SCREEN_IMAGES.menu} alt="Anime Nexus" className="absolute inset-0 h-full w-full select-none" draggable={false} />
-      <button aria-label="Singleplayer" className="absolute left-[29.5%] top-[65.5%] h-[10%] w-[41%] cursor-pointer rounded-full" onClick={() => pick("single")} />
-      <button aria-label="Multiplayer" className="absolute left-[30.5%] top-[78.5%] h-[10.5%] w-[39%] cursor-pointer rounded-full" onClick={() => pick("multi")} />
-    </Stage>
-  );
-}
-
 type GameHandle = {
   destroy: (a: boolean, b: boolean) => void;
   events: { emit: (e: string, ...args: unknown[]) => void; on: (e: string, f: (...args: never[]) => void) => void };
 };
 
-function Game({ mode, ch, party, map, online, onAgain, onExit }: {
-  mode: Mode; ch: CharacterId; party?: PartyGame | undefined; map?: string | undefined; online?: Online | undefined; onAgain: () => void; onExit: () => void;
+function Game({ mode, ch, party, map, online, onResult, onAgain, onExit }: {
+  mode: Mode; ch: CharacterId; party?: PartyGame | undefined; map?: string | undefined; online?: Online | undefined;
+  onResult: (won: boolean, winner: string) => void; onAgain: () => void; onExit: () => void;
 }) {
+  const resultRef = useRef(onResult);
+  resultRef.current = onResult;
   const ref = useRef<HTMLDivElement>(null);
   const gameRef = useRef<GameHandle | null>(null);
   /** null = partida rolando; senão: resultado e quem venceu. */
@@ -157,7 +217,10 @@ function Game({ mode, ch, party, map, online, onAgain, onExit }: {
     import("../game/startGame").then(({ startGame }) => {
       if (cancelled || !ref.current) return;
       game = startGame(ref.current, { mode, character: ch, ...(party ? { party } : {}), ...(map ? { map } : {}) }) as unknown as GameHandle;
-      game.events.on("match-end", (won: boolean, winner: string) => setEnd({ won, winner }));
+      game.events.on("match-end", (won: boolean, winner: string) => {
+        setEnd({ won, winner });
+        resultRef.current(won, winner);
+      });
       gameRef.current = game;
     });
     return () => {
