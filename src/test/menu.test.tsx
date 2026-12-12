@@ -34,7 +34,7 @@ useMemoryStorage();
 describe("main menu", () => {
   it("the four left buttons lead to their screens", () => {
     const picked: string[] = [];
-    const view = render(<MainMenu onPick={(c) => picked.push(c)} onInvite={() => {}} />);
+    const view = render(<MainMenu onPick={(c) => picked.push(c)} onInvite={() => {}} onJoinRoom={() => {}} />);
     for (const name of ["JOGAR", "JOGAR OFFLINE", "SALA PERSONALIZADA", "CONFIGURAÇÕES"]) {
       fireEvent.click(view.getByRole("button", { name }));
     }
@@ -42,7 +42,7 @@ describe("main menu", () => {
   });
 
   it("the friends button opens the panel with my friend code", () => {
-    const view = render(<MainMenu onPick={() => {}} onInvite={() => {}} />);
+    const view = render(<MainMenu onPick={() => {}} onInvite={() => {}} onJoinRoom={() => {}} />);
     const panel = view.container.querySelector("aside")!;
     expect(panel.getAttribute("aria-hidden")).toBe("true");
     fireEvent.click(view.getByRole("button", { name: "Amigos" }));

@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { RosterEntry, RoomState, WheelSlice } from "./lobby";
-import { PLAYERS_FOR, decideMatch, queueOrder } from "./lobby";
+import { PLAYERS_FOR, decideMatch, queueLeader, queueOrder } from "./lobby";
 
 export type CharacterId =
   | "goku"
@@ -74,6 +74,9 @@ export interface Peer {
   name: string;
   joined: number;
   ch?: CharacterId;
+  /** Na fila: party (id e tamanho), para entrar todo mundo junto. */
+  grp?: string;
+  gsz?: number;
 }
 
 /** Sala na nuvem (websocket do Supabase): mensagens para todos + quem está presente. */
@@ -105,7 +108,7 @@ type Wire = { from: string; msg: NetMsg };
 /** Entra num canal (sala, fila ou partida). Resolve quando já está presente para os outros. */
 export function joinParty(
   channel: string,
-  meta: { name: string; ch?: CharacterId },
+  meta: { name: string; ch?: CharacterId; grp?: string; gsz?: number },
   code = channel,
   id?: string,
 ): Promise<PartyLink> {
@@ -119,6 +122,7 @@ export function joinParty(
     name: meta.name,
     joined: Date.now(),
     ...(meta.ch ? { ch: meta.ch } : {}),
+    ...(meta.grp ? { grp: meta.grp, gsz: meta.gsz ?? 1 } : {}),
   };
   let list: Peer[] = [mine];
   let closed = false;
@@ -135,6 +139,7 @@ export function joinParty(
               name: m.name ?? "Jogador",
               joined: m.joined ?? 0,
               ...(m.ch ? { ch: m.ch } : {}),
+              ...(m.grp ? { grp: m.grp, gsz: m.gsz ?? 1 } : {}),
             },
           ]
         : [];
@@ -217,7 +222,7 @@ export interface QueueStatus {
  */
 export function findMatch(
   mode: "duel" | "ffa",
-  meta: { name: string; ch: CharacterId },
+  meta: { name: string; ch: CharacterId; grp?: string; gsz?: number },
   onStatus: (s: QueueStatus) => void,
 ): {
   result: Promise<{ code: string; ids: string[]; bots: number; me: string }>;
@@ -258,7 +263,7 @@ export function findMatch(
             if (done) return;
             const peers = l.peers();
             const order = queueOrder(peers);
-            const leader = order[0];
+            const leader = queueLeader(peers);
             const mine = peers.find((p) => p.id === l.me);
             onStatus({
               waiting: Math.min(peers.length, need),

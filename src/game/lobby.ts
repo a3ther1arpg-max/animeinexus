@@ -30,6 +30,9 @@ export function randomCharacter(rng: () => number = Math.random): CharacterId {
 export interface Waiting {
   id: string;
   joined: number;
+  /** Party: id do grupo e quantos são. Uma party entra inteira na mesma partida. */
+  grp?: string;
+  gsz?: number;
 }
 export const PLAYERS_FOR: Record<Exclude<OnlineMode, "custom">, number> = { duel: 2, ffa: 4 };
 
@@ -39,22 +42,51 @@ export function queueOrder(w: Waiting[]): Waiting[] {
 }
 
 /**
- * Decisão do líder da fila: fecha com `need` jogadores assim que houver; se o líder já esperou
- * QUEUE_WAIT_MS, fecha com quem tiver e o resto vira bot. null = continua esperando.
+ * Unidades da fila: cada jogador sozinho, ou uma party inteira. Party que ainda não chegou
+ * completa na fila não entra (espera os outros membros). Ordem: quem chegou primeiro.
  */
-/** fillWithBots: depois de 15 s o líder fecha com quem tiver (o resto vira bot). No 1v1 espera alguém de verdade. */
+export function queueUnits(waiting: Waiting[]): Waiting[][] {
+  const groups = new Map<string, Waiting[]>();
+  const units: Waiting[][] = [];
+  for (const w of queueOrder(waiting)) {
+    if (!w.grp) units.push([w]);
+    else {
+      const g = groups.get(w.grp);
+      if (g) g.push(w);
+      else {
+        const list = [w];
+        groups.set(w.grp, list);
+        units.push(list);
+      }
+    }
+  }
+  return units.filter((u) => !u[0]!.grp || u.length >= (u[0]!.gsz ?? 1));
+}
+
+/** Quem fecha a partida: o primeiro da primeira unidade completa. */
+export const queueLeader = (waiting: Waiting[]): Waiting | undefined => queueUnits(waiting)[0]?.[0];
+
+/**
+ * Decisão do líder da fila: junta unidades (solo ou party) na ordem, sem passar de `need`;
+ * fecha quando completa. fillWithBots: depois de QUEUE_WAIT_MS fecha com quem tiver (o resto
+ * vira bot). No 1v1 espera alguém de verdade. null = continua esperando.
+ */
 export function decideMatch(
   waiting: Waiting[],
   need: number,
   now: number,
   fillWithBots = true,
 ): { ids: string[]; bots: number } | null {
-  const q = queueOrder(waiting);
-  const leader = q[0];
-  if (!leader) return null;
-  if (q.length >= need) return { ids: q.slice(0, need).map((w) => w.id), bots: 0 };
-  if (fillWithBots && now - leader.joined >= QUEUE_WAIT_MS)
-    return { ids: q.map((w) => w.id), bots: need - q.length };
+  const units = queueUnits(waiting);
+  const first = units[0];
+  if (!first || first.length > need) return null;
+  const ids: string[] = [];
+  for (const u of units) {
+    if (ids.length + u.length > need) continue;
+    ids.push(...u.map((w) => w.id));
+    if (ids.length === need) return { ids, bots: 0 };
+  }
+  if (fillWithBots && now - first[0]!.joined >= QUEUE_WAIT_MS) return { ids, bots: need - ids.length };
   return null;
 }
 

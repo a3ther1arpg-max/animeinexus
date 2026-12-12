@@ -28,6 +28,8 @@ export interface Profile {
   /** Foto pequena em data URL (jpeg 96×96). */
   avatar?: string;
   friends: Friend[];
+  /** Pedidos de amizade que eu mandei e ainda não foram aceitos. */
+  outgoing: Friend[];
   history: MatchRecord[];
 }
 
@@ -67,7 +69,7 @@ export function cleanNick(raw: string): string {
 export const isAvatar = (a: string) => a.startsWith("data:image/") || a.startsWith("https://");
 
 export function newProfile(rng: () => number = Math.random): Profile {
-  return { code: makeFriendCode(rng), nick: `Jogador ${100 + Math.floor(rng() * 900)}`, friends: [], history: [] };
+  return { code: makeFriendCode(rng), nick: `Jogador ${100 + Math.floor(rng() * 900)}`, friends: [], outgoing: [], history: [] };
 }
 
 /** Lê um perfil salvo, descartando o que vier quebrado. */
@@ -85,6 +87,9 @@ export function parseProfile(raw: unknown, fallback: Profile): Profile {
     friends: Array.isArray(p.friends)
       ? p.friends.filter((f) => f && typeof f.code === "string" && typeof f.nick === "string").slice(0, FRIENDS_MAX)
       : fallback.friends,
+    outgoing: Array.isArray(p.outgoing)
+      ? p.outgoing.filter((f) => f && typeof f.code === "string" && typeof f.nick === "string").slice(0, FRIENDS_MAX)
+      : fallback.outgoing,
     history: Array.isArray(p.history)
       ? p.history.filter((m) => m && typeof m.at === "number" && typeof m.ch === "string").slice(0, HISTORY_MAX)
       : fallback.history,
@@ -120,6 +125,17 @@ export const removeFriend = (p: Profile, code: string): Profile => ({
   ...p,
   friends: p.friends.filter((f) => f.code !== code),
 });
+
+/** Pedido enviado: fica pendente até o outro aceitar (não entra se já é amigo). */
+export function addOutgoing(p: Profile, f: Friend): Profile {
+  if (f.code === p.code || p.friends.some((x) => x.code === f.code) || p.outgoing.some((x) => x.code === f.code)) return p;
+  return { ...p, outgoing: [...p.outgoing, f].slice(-FRIENDS_MAX) };
+}
+export const removeOutgoing = (p: Profile, code: string): Profile =>
+  p.outgoing.some((f) => f.code === code) ? { ...p, outgoing: p.outgoing.filter((f) => f.code !== code) } : p;
+
+/** Pedido aceito (por mim ou pelo outro): vira amigo e sai dos pendentes. */
+export const acceptFriend = (p: Profile, f: Friend): Profile => removeOutgoing(addFriend(p, f), f.code);
 
 /** Partida nova entra no topo; guarda as últimas HISTORY_MAX. */
 export const addMatch = (p: Profile, m: MatchRecord): Profile => ({

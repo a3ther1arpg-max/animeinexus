@@ -5,6 +5,7 @@ import {
   canStart,
   cycleSlot,
   decideMatch,
+  queueLeader,
   newRoom,
   pickHost,
   removePlayer,
@@ -256,5 +257,30 @@ describe("Bot usa o kit do personagem", () => {
       200,
     );
     expect(r.pressed.has("jump")).toBe(true);
+  });
+});
+
+describe("party in the queue", () => {
+  const g = (id: string, joined: number, grp?: string, gsz = 1) => ({ id, joined, ...(grp ? { grp, gsz } : {}) });
+
+  it("a party only counts once all members are in the queue, and enters whole", () => {
+    // party p (2) chegou primeiro, mas só um membro está na fila ainda
+    expect(decideMatch([g("a", 1, "p", 2), g("x", 2), g("y", 3)], 2, 4, false)).toEqual({ ids: ["x", "y"], bots: 0 });
+    // com os dois membros, a party fecha o 1v1 sozinha (lutam entre si)
+    expect(decideMatch([g("a", 1, "p", 2), g("b", 5, "p", 2), g("x", 2)], 2, 6, false)).toEqual({ ids: ["a", "b"], bots: 0 });
+  });
+
+  it("4 players: a party of 3 plus one solo; a solo that does not fit waits", () => {
+    const q = [g("a", 1, "p", 3), g("b", 2, "p", 3), g("c", 3, "p", 3), g("x", 4), g("y", 5)];
+    expect(decideMatch(q, 4, 6)).toEqual({ ids: ["a", "b", "c", "x"], bots: 0 });
+    const q2 = [g("x", 1), g("a", 2, "p", 4), g("b", 2, "p", 4), g("c", 2, "p", 4), g("d", 2, "p", 4)];
+    // a party de 4 não cabe junto com x: x fecha com bots depois da espera
+    expect(decideMatch(q2, 4, 3)).toBeNull();
+    expect(decideMatch(q2, 4, QUEUE_WAIT_MS + 1)).toEqual({ ids: ["x"], bots: 3 });
+  });
+
+  it("the queue leader is the first member of the first complete unit", () => {
+    expect(queueLeader([g("a", 1, "p", 2), g("x", 2)])?.id).toBe("x");
+    expect(queueLeader([g("a", 1, "p", 2), g("x", 2), g("b", 3, "p", 2)])?.id).toBe("a");
   });
 });

@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Settings2, Swords, Users, Wifi, Gamepad2 } from "lucide-react";
+import { Bell, Gamepad2, PartyPopper, Settings2, Swords, Users, Wifi } from "lucide-react";
 import { Stage } from "@/components/game/CharacterPicker";
 import { useAccount } from "./account";
 import { useSocial } from "./social";
-import { FriendsPanel } from "./Friends";
+import { FriendsPanel, NotesPanel, PartyPanel } from "./Friends";
 import { Avatar } from "./Avatar";
 
 export const MENU_ART = "/menu/menu.webp";
@@ -18,14 +18,20 @@ const BUTTONS: { id: MenuChoice; label: string; tone: string; Icon: typeof Sword
 ];
 
 /** Menu principal (estilo Brawlhalla): botões à esquerda, perfil e amigos no canto de cima. */
+type Panel = "friends" | "notes" | "party";
+
 export function MainMenu({
   onPick,
   onInvite,
+  onJoinRoom,
 }: {
   onPick: (c: MenuChoice) => void;
   onInvite: (code: string) => void;
+  onJoinRoom: (room: string) => void;
 }) {
-  const [friends, setFriends] = useState(false);
+  const [open, setOpen] = useState<Panel | null>(null);
+  const toggle = (p: Panel) => setOpen((v) => (v === p ? null : p));
+  const close = () => setOpen(null);
   return (
     <Stage>
       <div className="absolute inset-0 overflow-hidden [container-type:size]">
@@ -51,17 +57,55 @@ export function MainMenu({
             </button>
           ))}
         </nav>
-        <ProfileChip onFriends={() => setFriends((v) => !v)} />
-        <FriendsPanel open={friends} onClose={() => setFriends(false)} onInvite={onInvite} onEditProfile={() => onPick("settings")} />
+        <ProfileChip open={open} onToggle={toggle} />
+        <FriendsPanel open={open === "friends"} onClose={close} onInvite={onInvite} onEditProfile={() => onPick("settings")} />
+        <NotesPanel open={open === "notes"} onClose={close} onJoinRoom={onJoinRoom} />
+        <PartyPanel open={open === "party"} onClose={close} />
       </div>
     </Stage>
   );
 }
 
-function ProfileChip({ onFriends }: { onFriends: () => void }) {
+/** Botão quadrado da barra do perfil, com contador opcional. */
+function ChipButton({
+  label,
+  active,
+  count,
+  countTone = "bg-[oklch(0.72_0.19_145)]",
+  onClick,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  count: number;
+  countTone?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      className={`relative flex h-[5.6cqh] w-[5.6cqh] cursor-pointer items-center justify-center border-[0.2cqw] transition hover:border-game-gold hover:bg-[oklch(0.27_0.07_262)] active:translate-y-[0.3cqh] ${
+        active ? "border-game-gold bg-[oklch(0.29_0.08_262)]" : "border-game-gold/80 bg-[oklch(0.2_0.06_262/0.92)]"
+      }`}
+    >
+      {children}
+      {count > 0 && (
+        <span className={`absolute -right-[0.5cqw] -top-[0.7cqh] min-w-[2.2cqh] rounded-full px-[0.3cqw] font-game text-[1cqw] leading-[2.2cqh] text-foreground ${countTone}`}>
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function ProfileChip({ open, onToggle }: { open: Panel | null; onToggle: (p: Panel) => void }) {
   const { profile } = useAccount();
-  const { online } = useSocial();
+  const { online, notes, party } = useSocial();
   const friendsOnline = profile.friends.filter((f) => online[f.code]).length;
+  const icon = "h-[3.2cqh] w-[3.2cqh] text-game-gold";
   return (
     <div className="absolute right-[1.6%] top-[2.4%] z-20 flex items-stretch">
       {/* foto quadrada na moldura */}
@@ -74,18 +118,15 @@ function ProfileChip({ onFriends }: { onFriends: () => void }) {
           <span className="max-w-[16cqw] truncate font-game text-[1.25cqw] tracking-wide text-background">{profile.nick}</span>
         </div>
         <div className="flex gap-[0.4cqw] pl-[0.8cqw]">
-          <button
-            aria-label="Amigos"
-            onClick={onFriends}
-            className="relative flex h-[5.6cqh] w-[5.6cqh] cursor-pointer items-center justify-center border-[0.2cqw] border-game-gold/80 bg-[oklch(0.2_0.06_262/0.92)] transition hover:border-game-gold hover:bg-[oklch(0.27_0.07_262)] active:translate-y-[0.3cqh]"
-          >
-            <Users className="h-[3.2cqh] w-[3.2cqh] text-game-gold" strokeWidth={2.5} />
-            {friendsOnline > 0 && (
-              <span className="absolute -right-[0.5cqw] -top-[0.7cqh] min-w-[2.2cqh] rounded-full bg-[oklch(0.72_0.19_145)] px-[0.3cqw] font-game text-[1cqw] leading-[2.2cqh] text-foreground">
-                {friendsOnline}
-              </span>
-            )}
-          </button>
+          <ChipButton label="Amigos" active={open === "friends"} count={friendsOnline} onClick={() => onToggle("friends")}>
+            <Users className={icon} strokeWidth={2.5} />
+          </ChipButton>
+          <ChipButton label="Notificações" active={open === "notes"} count={notes.length} countTone="bg-game-red text-background" onClick={() => onToggle("notes")}>
+            <Bell className={icon} strokeWidth={2.5} />
+          </ChipButton>
+          <ChipButton label="Party" active={open === "party"} count={party ? party.members.length : 0} countTone="bg-game-gold" onClick={() => onToggle("party")}>
+            <PartyPopper className={icon} strokeWidth={2.5} />
+          </ChipButton>
         </div>
       </div>
     </div>

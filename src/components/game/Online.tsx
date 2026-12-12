@@ -24,6 +24,8 @@ import {
 } from "@/game/lobby";
 import { NAMES } from "@/game/selection";
 import { myNick } from "@/components/menu/account";
+import { RoomInvite } from "@/components/menu/Friends";
+import { MODE_CAPACITY } from "@/game/party";
 import { CharacterPicker, Stage } from "./CharacterPicker";
 import { MapPicker } from "./MapPicker";
 import { MapRoulette } from "./MapRoulette";
@@ -78,20 +80,25 @@ const Info = ({ children }: { children: React.ReactNode }) => (
 export function OnlineMenu({
   onPick,
   onBack,
+  partySize = 1,
 }: {
   onPick: (m: "duel" | "ffa") => void;
   onBack: () => void;
+  /** Tamanho da party: modo que não cabe todo mundo fica bloqueado. */
+  partySize?: number;
 }) {
+  const full = (m: "duel" | "ffa") => partySize > MODE_CAPACITY[m];
   return (
     <Backdrop bg={JOGAR_BG}>
       <Title>JOGAR ONLINE</Title>
-      <button className="game-btn w-[46%]" onClick={() => onPick("duel")}>
+      {partySize > 1 && <Info>Party de {partySize}: todos entram juntos</Info>}
+      <button className="game-btn w-[46%] disabled:cursor-not-allowed disabled:opacity-45" disabled={full("duel")} onClick={() => onPick("duel")}>
         1v1 ONLINE
       </button>
       <p className="-mt-[2%] font-game text-[2vmin] text-background/80">
-        fila aleatória · cada um vota no mapa · roleta
+        {full("duel") ? `party de ${partySize} não cabe no 1v1` : "fila aleatória · cada um vota no mapa · roleta"}
       </p>
-      <button className="game-btn w-[46%]" onClick={() => onPick("ffa")}>
+      <button className="game-btn w-[46%] disabled:cursor-not-allowed disabled:opacity-45" disabled={full("ffa")} onClick={() => onPick("ffa")}>
         1v1v1v1 ONLINE
       </button>
       <p className="-mt-[2%] font-game text-[2vmin] text-background/80">
@@ -120,11 +127,14 @@ function broadcastStart(link: PartyLink, msg: StartMsg) {
 export function Queue({
   mode,
   ch,
+  group,
   onStart,
   onBack,
 }: {
   mode: "duel" | "ffa";
   ch: CharacterId;
+  /** Party: todos com o mesmo grupo caem na mesma partida. */
+  group?: { id: string; size: number } | undefined;
   onStart: (s: Started) => void;
   onBack: () => void;
 }) {
@@ -150,7 +160,7 @@ export function Queue({
         void (async () => {
           try {
             const n = await net();
-            const q = n.findMatch(mode, { name, ch }, (s) => alive && setStatus(s));
+            const q = n.findMatch(mode, { name, ch, ...(group ? { grp: group.id, gsz: group.size } : {}) }, (s) => alive && setStatus(s));
             cancelQueue = q.cancel;
             const match = await q.result;
             if (!alive) return;
@@ -431,6 +441,8 @@ function RoomLobby({
   const [start, setStart] = useState<StartMsg | null>(null);
   const [error, setError] = useState("");
   const [myPick, setMyPick] = useState<CharacterId | null>(null);
+  /** Lista de amigos para convidar aberta. */
+  const [inviting, setInviting] = useState(false);
   const handed = useRef(false);
   /** Anfitrião: aplica as próprias ações no estado da sala (mesmo caminho das mensagens). */
   const applyRef = useRef<((m: NetMsg) => void) | null>(null);
@@ -689,8 +701,11 @@ function RoomLobby({
             {session.code}
           </p>
           <p className="font-game text-[2.2vmin] text-background/80">
-            Passe o código para os amigos entrarem
+            Passe o código ou convide os amigos
           </p>
+          <button className="game-btn-sm" onClick={() => setInviting(true)}>
+            + CONVIDAR AMIGOS
+          </button>
           <button
             className={`game-btn ${ready ? "brightness-75" : ""}`}
             onClick={() => send({ t: "ready", on: !ready })}
@@ -707,6 +722,7 @@ function RoomLobby({
           </button>
         </div>
       </div>
+      {inviting && <RoomInvite room={session.code} onClose={() => setInviting(false)} />}
     </Stage>
   );
 }

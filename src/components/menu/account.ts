@@ -57,6 +57,7 @@ function syncToGoogle(p: Profile) {
     const nx = {
       ...p,
       friends: p.friends.map(({ code, nick }) => ({ code, nick })),
+      outgoing: p.outgoing.map(({ code, nick }) => ({ code, nick })),
       history: p.history.slice(0, SYNC_HISTORY),
     };
     void supabase.auth.updateUser({ data: { nx } }).catch((e) => console.warn("[conta] sincronização falhou", e));
@@ -111,7 +112,7 @@ function start() {
 }
 
 /** No servidor (e na hidratação) ainda não há perfil: um convidado neutro. */
-const SERVER_STATE: AccountState = { kind: "guest", profile: { code: "------", nick: "Jogador", friends: [], history: [] } };
+const SERVER_STATE: AccountState = { kind: "guest", profile: { code: "------", nick: "Jogador", friends: [], outgoing: [], history: [] } };
 
 export function getAccount(): AccountState {
   start();

@@ -10,9 +10,10 @@ import { CustomRoom, OnlineMenu, Queue, openRoom, type RoomSession, type Started
 import { TRAINING_GROUND } from "@/game/maps";
 import { MainMenu, type MenuChoice } from "@/components/menu/MainMenu";
 import { Settings } from "@/components/menu/Settings";
-import { InviteToast } from "@/components/menu/Friends";
-import { sendInvite, setStatus, startSocial } from "@/components/menu/social";
-import { updateProfile } from "@/components/menu/account";
+import { NoteToast } from "@/components/menu/Friends";
+import { currentParty, onPartyGo, partyGo, sendInvite, setStatus, startSocial, useSocial } from "@/components/menu/social";
+import { getAccount, updateProfile } from "@/components/menu/account";
+import { fitsMode, isLeader, partySize } from "@/game/party";
 import { addMatch, type MatchMode } from "@/game/profile";
 
 export const Route = createFileRoute("/")({
@@ -31,13 +32,15 @@ export const Route = createFileRoute("/")({
 
 type Mode = "single" | "multi";
 type Online = "duel" | "ffa" | "custom";
+/** Party na fila: todos com o mesmo id entram na mesma partida. */
+type Group = { id: string; size: number };
 type Screen =
   | { s: "menu" }
   | { s: "select" }
   | { s: "maps"; ch: CharacterId }
   | { s: "online" }
-  | { s: "queue-pick"; mode: "duel" | "ffa" }
-  | { s: "queue"; mode: "duel" | "ffa"; ch: CharacterId }
+  | { s: "queue-pick"; mode: "duel" | "ffa"; group?: Group }
+  | { s: "queue"; mode: "duel" | "ffa"; ch: CharacterId; group?: Group }
   | { s: "room" }
   | { s: "settings" }
   | { s: "game"; mode: Mode; ch: CharacterId; party?: PartyGame; map?: string; online?: Online };
@@ -46,6 +49,9 @@ function Index() {
   const [screen, setScreen] = useState<Screen>({ s: "menu" });
   /** Sala personalizada aberta: volta para ela depois de cada partida. */
   const [room, setRoom] = useState<RoomSession | null>(null);
+  /** A sala atual, lida por quem foi criado antes (o chamado da party é ligado uma vez só). */
+  const roomRef = useRef(room);
+  roomRef.current = room;
   const play = (online: Online, s: Started) => setScreen({ s: "game", mode: "multi", ch: s.ch, party: s.party, map: s.map, online });
   const closeRoom = () => {
     room?.link.close();
@@ -60,10 +66,64 @@ function Index() {
     const t = window.setTimeout(() => setNotice(""), 4000);
     return () => window.clearTimeout(t);
   }, [notice]);
+  const { party } = useSocial();
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  /** A luta atual já acabou (tela de resultado): a party pode puxar daqui. */
+  const matchOver = useRef(false);
+  useEffect(() => {
+    if (screen.s === "game") matchOver.current = false;
+  }, [screen.s]);
   const fromMenu = (c: MenuChoice) => {
+    // Na party, só o dono escolhe a partida online.
+    if ((c === "play" || c === "room") && !isLeader(currentParty(), getAccount().profile.code)) {
+      setNotice("Só o dono da party escolhe a partida.");
+      return;
+    }
     if (c !== "settings") goImmersive();
+    if (c === "room" && currentParty()) return void hostPartyRoom();
     setScreen(c === "play" ? { s: "online" } : c === "offline" ? { s: "select" } : c === "room" ? { s: "room" } : { s: "settings" });
   };
+  /** Dono da party abre a sala e puxa todo mundo para ela. */
+  const hostPartyRoom = async () => {
+    if (!fitsMode(currentParty(), "custom")) return setNotice("A party não cabe na sala.");
+    try {
+      roomRef.current?.link.close();
+      const session = await openRoom(true);
+      setRoom(session);
+      partyGo("custom", session.code);
+      setScreen({ s: "room" });
+    } catch (e) {
+      console.warn("[party] sala falhou", e);
+      setNotice("Não deu para criar a sala. Tente de novo.");
+    }
+  };
+  /** Dono escolheu 1v1 ou 4 jogadores: a party vai junto para a escolha de personagem. */
+  const pickOnline = (mode: "duel" | "ffa") => {
+    const p = currentParty();
+    if (!fitsMode(p, mode)) return setNotice(`A party tem ${partySize(p)} jogadores: não cabe nesse modo.`);
+    const go = p ? partyGo(mode) : null;
+    setScreen({ s: "queue-pick", mode, ...(go ? { group: { id: go.gid, size: go.size } } : {}) });
+  };
+  // O dono da party chamou: vai junto (menos no meio de uma luta).
+  useEffect(
+    () =>
+      onPartyGo((go) => {
+        const cur = screenRef.current;
+        if (cur.s === "game") {
+          if (!matchOver.current) return setNotice("Sua party entrou numa partida. Termine a sua para ir junto.");
+          if (cur.online !== "custom") cur.party?.link.close();
+        }
+        if (go.mode === "custom") {
+          if (go.room) void acceptInvite(go.room);
+          return;
+        }
+        setScreen({ s: "queue-pick", mode: go.mode, group: { id: go.gid, size: go.size } });
+        setNotice("O dono da party escolheu a partida: escolha seu personagem.");
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   /** Convidar um amigo: usa a sala aberta (se eu for o anfitrião) ou cria uma, e manda o código. */
   const invite = async (friend: string) => {
     try {
@@ -84,7 +144,7 @@ function Index() {
   /** Aceitou um convite: sai da sala atual (se houver) e entra na do amigo. */
   const acceptInvite = async (code: string) => {
     try {
-      room?.link.close();
+      roomRef.current?.link.close();
       setRoom(await openRoom(false, code));
       setScreen({ s: "room" });
     } catch (e) {
@@ -94,7 +154,7 @@ function Index() {
   };
   return (
     <main className="relative flex h-dvh w-screen items-center justify-center overflow-hidden bg-foreground">
-      {screen.s === "menu" && <MainMenu onPick={fromMenu} onInvite={(c) => void invite(c)} />}
+      {screen.s === "menu" && <MainMenu onPick={fromMenu} onInvite={(c) => void invite(c)} onJoinRoom={(c) => void acceptInvite(c)} />}
       {screen.s === "settings" && <Settings onBack={() => setScreen({ s: "menu" })} />}
       {screen.s === "select" && <CharacterPicker onBack={() => setScreen({ s: "menu" })} onPick={(ch) => setScreen({ s: "maps", ch })} />}
       {screen.s === "maps" && (
@@ -105,17 +165,17 @@ function Index() {
         />
       )}
       {screen.s === "online" && (
-        <OnlineMenu onBack={() => setScreen({ s: "menu" })} onPick={(m) => setScreen({ s: "queue-pick", mode: m })} />
+        <OnlineMenu onBack={() => setScreen({ s: "menu" })} onPick={pickOnline} partySize={partySize(party)} />
       )}
       {screen.s === "queue-pick" && (
         <CharacterPicker
           title={screen.mode === "duel" ? "1v1: escolha seu personagem" : "4 jogadores: escolha seu personagem"}
           onBack={() => setScreen({ s: "online" })}
-          onPick={(ch) => setScreen({ s: "queue", mode: screen.mode, ch })}
+          onPick={(ch) => setScreen({ s: "queue", mode: screen.mode, ch, ...(screen.group ? { group: screen.group } : {}) })}
         />
       )}
       {screen.s === "queue" && (
-        <Queue mode={screen.mode} ch={screen.ch} onBack={() => setScreen({ s: "online" })} onStart={(s) => play(screen.mode, s)} />
+        <Queue mode={screen.mode} ch={screen.ch} group={screen.group} onBack={() => setScreen({ s: "online" })} onStart={(s) => play(screen.mode, s)} />
       )}
       {screen.s === "room" && (
         <CustomRoom
@@ -136,6 +196,7 @@ function Index() {
           map={screen.map}
           online={screen.online}
           onResult={(won, winner) => {
+            matchOver.current = true;
             const me = screen.party?.link.me;
             const mode: MatchMode = screen.online === "duel" ? "1v1" : screen.online === "ffa" ? "4p" : screen.online === "custom" ? "sala" : "offline";
             updateProfile((p) =>
@@ -155,7 +216,15 @@ function Index() {
             if (screen.online === "custom") setScreen({ s: "room" });
             else {
               screen.party?.link.close();
-              if (screen.online) setScreen({ s: "queue", mode: screen.online, ch: screen.ch });
+              const p = currentParty();
+              // Na party: o dono chama todo mundo de novo; quem não é dono espera o chamado no menu.
+              if (p && screen.online) {
+                if (isLeader(p, getAccount().profile.code)) pickOnline(screen.online);
+                else {
+                  setScreen({ s: "menu" });
+                  setNotice("Esperando o dono da party escolher a próxima partida.");
+                }
+              } else if (screen.online) setScreen({ s: "queue", mode: screen.online, ch: screen.ch });
             }
           }}
           onExit={() => {
@@ -165,7 +234,7 @@ function Index() {
           }}
         />
       )}
-      {screen.s !== "game" && <InviteToast onAccept={(c) => void acceptInvite(c)} />}
+      {screen.s !== "game" && <NoteToast onJoinRoom={(c) => void acceptInvite(c)} />}
       {notice && (
         <p className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] left-1/2 z-50 -translate-x-1/2 rounded-lg border-2 border-game-gold bg-[oklch(0.15_0.05_265/0.95)] px-4 py-2 font-game text-lg tracking-wide text-background">
           {notice}
