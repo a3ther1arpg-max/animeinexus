@@ -55,12 +55,7 @@ export const SALA_BG = "/menu/sala.webp";
 
 function Backdrop({ children, bg = SCREEN_IMAGES.arena }: { children: React.ReactNode; bg?: string }) {
   return (
-    <Stage>
-      <img
-        src={bg}
-        alt=""
-        className="absolute inset-0 h-full w-full object-cover brightness-[0.5]"
-      />
+    <Stage bg={bg} look="brightness-[0.5]">
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-[3%] px-4 text-center">
         {children}
       </div>
@@ -635,12 +630,7 @@ function RoomLobby({
   const ready = !!room.ready[me];
   const fighters = players.length + room.slots.filter((x) => x.kind === "bot").length;
   return (
-    <Stage>
-      <img
-        src={SALA_BG}
-        alt=""
-        className="absolute inset-0 h-full w-full object-cover brightness-[0.45]"
-      />
+    <Stage bg={SALA_BG} look="brightness-[0.45]">
       <div className="absolute inset-0 flex gap-[3%] p-[4%]">
         <div className="flex w-[42%] flex-col gap-[2.2%]">
           <p className="font-game text-[2.6vmin] text-game-gold">

@@ -33,9 +33,8 @@ export function MainMenu({
   const toggle = (p: Panel) => setOpen((v) => (v === p ? null : p));
   const close = () => setOpen(null);
   return (
-    <Stage>
-      <div className="absolute inset-0 overflow-hidden [container-type:size]">
-        <img src={MENU_ART} alt="Anime Nexus" className="absolute inset-0 h-full w-full select-none" draggable={false} />
+    <Stage bg={MENU_ART}>
+      <div role="img" aria-label="Anime Nexus" className="absolute inset-0 [container-type:size]">
         {/* sombra na esquerda para os botões lerem bem sobre o céu */}
         <div className="pointer-events-none absolute inset-y-0 left-0 w-[36%] bg-gradient-to-r from-[oklch(0.12_0.05_265/0.75)] to-transparent" />
         <nav className="absolute left-[3%] top-[27%] flex w-[27%] flex-col gap-[2.2cqh]">

@@ -1,4 +1,5 @@
 import { guardStance, steerDuringAttack } from "../guard";
+import type { Tier } from "../transformRules";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
@@ -262,6 +263,43 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.setAlpha(1).setPosition(x, y).setVelocity(0, 0);
     this.play("sleepy:idle");
   }
+  /** G: invoca / guarda o cajado. false = sem mana. */
+  private toggleStaff(): boolean {
+    const cost = staffSummonCost(this.form, this.staffPaid);
+    if (this.energy < cost) {
+      this.emit("no-ki");
+      this.emit("hint", `Precisa de ${cost} de mana para invocar o cajado`);
+      return false;
+    }
+    this.charging = false;
+    this.action = "transform";
+    if (this.form === "staff") {
+      this.nextForm = this.baseForm;
+      this.setVelocityX(0).play("frieren:revert");
+    } else {
+      if (cost) this.power.spendKi(cost);
+      this.staffPaid = true;
+      this.baseForm = this.form;
+      this.nextForm = "staff";
+      this.setVelocityX(0).play("frieren:summon");
+    }
+    return true;
+  }
+
+  // ---- transformações em sequência (formGate.ts): K = desperta, G = cajado
+  get formTier(): Tier {
+    return this.form === "staff" ? 2 : this.form === "awake" ? 1 : 0;
+  }
+  get transforming(): boolean {
+    return this.action === "transform";
+  }
+  readonly chargeUpgrade = true;
+  upgrade(): boolean {
+    const b = this.body as Phaser.Physics.Arcade.Body;
+    if (this.form !== "awake" || this.action || this.stun > 0 || !(b.blocked.down || b.touching.down)) return false;
+    return this.toggleStaff();
+  }
+
   /** K: alterna sonolenta ↔ desperta com uma transição curta (bocejo ↔ postura desperta). */
   private toggleAwake() {
     const waking = this.form === "sleepy";
@@ -298,27 +336,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.setFlipX(this.facing < 0);
     // G: invoca / guarda o cajado com a transformação original.
     // Invocar custa mana uma vez por ativação (repetir após ser interrompida não cobra de novo); guardar é grátis.
-    if (ground && c.pressed("ssj")) {
-      const cost = staffSummonCost(this.form, this.staffPaid);
-      if (this.energy < cost) {
-        this.emit("no-ki");
-        this.emit("hint", `Precisa de ${cost} de mana para invocar o cajado`);
-      } else {
-        this.charging = false;
-        this.action = "transform";
-        if (this.form === "staff") {
-          this.nextForm = this.baseForm;
-          this.setVelocityX(0).play("frieren:revert");
-        } else {
-          if (cost) this.power.spendKi(cost);
-          this.staffPaid = true;
-          this.baseForm = this.form;
-          this.nextForm = "staff";
-          this.setVelocityX(0).play("frieren:summon");
-        }
-        return;
-      }
-    }
+    if (ground && c.pressed("ssj") && this.toggleStaff()) return;
     // K: desperta / volta a ter sono (no chão, fora do cajado).
     if (ground && c.pressed("kaioken") && this.form !== "staff") {
       this.toggleAwake();

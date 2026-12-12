@@ -15,6 +15,7 @@ import { currentParty, onPartyGo, partyGo, sendInvite, setStatus, startSocial, u
 import { getAccount, updateProfile } from "@/components/menu/account";
 import { fitsMode, isLeader, partySize } from "@/game/party";
 import { addMatch, type MatchMode } from "@/game/profile";
+import { applyDisplay, loadDisplay } from "@/game/display";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -60,6 +61,19 @@ function Index() {
   useWarmUp();
   const [notice, setNotice] = useState("");
   useEffect(() => startSocial(), []);
+  // Modo de tela salvo (TELA nas configurações): o navegador só deixa entrar em tela cheia
+  // depois de um clique/tecla, então aplica no primeiro.
+  useEffect(() => {
+    const d = loadDisplay();
+    if (d.mode === "windowed") return;
+    const once = () => applyDisplay(d);
+    window.addEventListener("pointerdown", once, { once: true });
+    window.addEventListener("keydown", once, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", once);
+      window.removeEventListener("keydown", once);
+    };
+  }, []);
   useEffect(() => setStatus(screen.s === "game" ? "jogando" : "menu"), [screen.s]);
   useEffect(() => {
     if (!notice) return;
@@ -302,7 +316,7 @@ function Game({ mode, ch, party, map, online, onResult, onAgain, onExit }: {
   return (
     <div className="absolute inset-0">
       {/* O canvas ocupa só a área segura: o HUD do Phaser não fica sob o entalhe/câmera.
-          A largura do jogo continua vindo de gameWidthFor (960–1260 × 540). */}
+          O tamanho do jogo vem de gameSizeFor (preenche a tela sem tarjas). */}
       <div ref={ref} className="safe-area-box" />
       <div
         style={mode === "multi" ? { bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" } : { top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)", right: "calc(env(safe-area-inset-right, 0px) + 0.75rem)" }}

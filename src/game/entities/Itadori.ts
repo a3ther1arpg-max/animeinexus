@@ -1,4 +1,5 @@
 import { guardStance, steerDuringAttack } from "../guard";
+import type { Tier } from "../transformRules";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
@@ -367,6 +368,18 @@ export class Itadori extends Phaser.Physics.Arcade.Sprite {
     this.action = "domain";
     this.setVelocityX(0).play("itadori_sukuna:special");
     return true;
+  }
+
+  // ---- transformações em sequência (formGate.ts): K = Shibuya; o Sukuna vem no nocaute (não sobe carregando)
+  get formTier(): Tier {
+    return this.form === "sukuna" ? 2 : this.form === "shibuya" ? 1 : 0;
+  }
+  get transforming(): boolean {
+    return this.action === "transform" || this.action === "awaken";
+  }
+  readonly chargeUpgrade = false;
+  upgrade(): boolean {
+    return false;
   }
 
   private transformShibuya(): boolean {

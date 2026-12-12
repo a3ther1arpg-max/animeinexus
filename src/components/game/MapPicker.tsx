@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Stage } from "./CharacterPicker";
 import { SCREEN_IMAGES } from "@/game/fighterAssets";
 import { MAPS, TRAINING_GROUND, mapImage, mapThumb } from "@/game/maps";
 import { RANDOM_MAP } from "@/game/lobby";
@@ -74,12 +75,7 @@ export function MapPicker({
   });
 
   return (
-    <div className="relative aspect-video w-[min(100vw,177.78dvh)] overflow-hidden">
-      <img
-        src={sel.full}
-        alt=""
-        className="absolute inset-0 h-full w-full scale-110 object-cover blur-md brightness-[0.35]"
-      />
+    <Stage bg={sel.full} look="scale-110 blur-md brightness-[0.35]">
       <div className="absolute inset-0 flex gap-[2%] p-[2%] pt-[7%]">
         <div
           ref={gridRef}
@@ -161,6 +157,6 @@ export function MapPicker({
       <button className="game-btn-sm absolute left-[2%] top-[2.5%] z-10" onClick={onBack}>
         ← Voltar
       </button>
-    </div>
+    </Stage>
   );
 }

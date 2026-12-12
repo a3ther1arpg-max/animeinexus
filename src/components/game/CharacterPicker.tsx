@@ -3,9 +3,29 @@ import type { CharacterId } from "@/game/net";
 import { PICK_NAMES, cardsFor, resolvePick, stepPick, type Pick } from "@/game/selection";
 import { SELECT_ART, preloadSelectArt } from "./selectArt";
 
-/** Caixa 16:9 que cabe na tela; filhos posicionados em %. */
-export function Stage({ children }: { children: React.ReactNode }) {
-  return <div className="relative aspect-video w-[min(100vw,177.78dvh)]">{children}</div>;
+/**
+ * Tela cheia sem tarjas: a arte `bg` cobre a tela inteira (qualquer proporção, celular ou PC) e
+ * os filhos ficam numa caixa 16:9 no meio, posicionados em %. `look` escurece/desfoca a arte;
+ * `blurBg` = a arte de dentro da caixa tem desenho próprio (cartas da seleção): fora dela vai uma
+ * cópia desfocada, para não aparecer emenda.
+ */
+export function Stage({ children, bg, look = "", blurBg = false }: { children: React.ReactNode; bg?: string; look?: string; blurBg?: boolean }) {
+  return (
+    <div className="absolute inset-0 overflow-hidden">
+      {bg && (
+        <img
+          src={bg}
+          alt=""
+          aria-hidden
+          draggable={false}
+          className={`absolute inset-0 h-full w-full select-none object-cover ${blurBg ? "scale-110 blur-lg brightness-[0.45]" : ""} ${look}`}
+        />
+      )}
+      <div className="absolute inset-0 flex items-center justify-center">
+        <div className="relative aspect-video w-[min(100vw,177.78dvh)]">{children}</div>
+      </div>
+    </div>
+  );
 }
 
 /** Posição das 3 cartas na arte da seleção (esquerda, meio, direita); igual em todas as artes. */
@@ -26,7 +46,7 @@ export function CharacterPicker({
   // Sem destaque ainda: a arte do aleatório (mesma faixa de cartas), com o Select desligado.
   const shown: Pick = ch ?? "random";
   return (
-    <Stage>
+    <Stage bg={SELECT_ART[shown]} blurBg>
       {/* Todas as artes ficam montadas e já decodificadas; só a do destaque aparece (sem piscar). */}
       {(Object.keys(SELECT_ART) as (keyof typeof SELECT_ART)[]).map((k) => (
         <img

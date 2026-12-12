@@ -21,6 +21,8 @@ import { AirJumps, AIR_JUMP_SPEED, TIRED_TINT, tiredVx } from '../airJumps';
 import { BotBrain, BotControls } from '../ai';
 import { GUARD, Guard, blocksFrom } from '../guard';
 import { Dodge, dodgeLook } from '../dodge';
+import { FormGate } from '../formGate';
+import { energyBlink, isFull } from '../transformRules';
 import { pickHost, survivors, type RosterEntry } from '../lobby';
 import { Naruto } from '../entities/Naruto';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
@@ -228,7 +230,7 @@ class BotFighter implements Target {
   /** Onde estava antes de ser puxado (volta para cá quando o domínio acaba). */
   domainBack: { x: number; y: number } | undefined = undefined;
   private tag: Phaser.GameObjects.Text;
-  constructor(readonly scene: Phaser.Scene, readonly id: string, readonly ch: CharacterId, readonly name: string, readonly f: Fighter, readonly controls: BotControls) {
+  constructor(readonly scene: Phaser.Scene, readonly id: string, readonly ch: CharacterId, readonly name: string, readonly f: Fighter, readonly controls: BotControls, readonly gate: FormGate) {
     this.brain = new BotBrain(controls);
     this.tag = nameTag(scene, name + ' · ' + this.brain.personality.label, '#ffd27a');
     f.setDepth(4.5);
@@ -348,6 +350,8 @@ export class GameScene extends Phaser.Scene {
   private grabbed: Target | undefined;
   private heldMs = 0;
   private controls!: Controls;
+  /** Portão de transformações / esquiva do jogador (é o `controls` que o lutador recebe). */
+  private gate!: FormGate;
   private player!: Fighter;
   private spawn = { x: 480, y: 300 };
   private kiBalls!: Phaser.Physics.Arcade.Group;
@@ -395,6 +399,8 @@ export class GameScene extends Phaser.Scene {
   private stockText!: Phaser.GameObjects.Text;
   /** Margem extra de cada lado quando a tela é mais larga que 16:9 (arena fica centralizada). */
   private ox = 0;
+  /** Tela mais estreita que 16:9: altura a mais (em cima da arena, céu). */
+  private oy = 0;
   /** The World: tempo parado do MEU lutador (fui congelado pelo Jotaro do outro jogador). */
   private playerFrozen = new FreezeState();
   /** Combo do meu lutador: acertos seguidos e quando foi o último. */
@@ -478,7 +484,13 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     const { width, height } = this.scale;
-    this.controls = new KeyboardControls(this, this.cfg.mode === 'single');
+    this.gate = new FormGate(new KeyboardControls(this, this.cfg.mode === 'single'), () => this.player, {
+      now: () => this.time.now,
+      hint: (t) => this.showHint(t),
+      dodging: () => this.dodge.on,
+      free: () => this.cfg.mode === 'single' && this.training.freeForms,
+    });
+    this.controls = this.gate;
     Frieren.createAnimations(this);
     Player.createAnimations(this);
     Naruto.createAnimations(this);
@@ -490,11 +502,13 @@ export class GameScene extends Phaser.Scene {
 
     this.map = this.cfg.mode === 'multi' ? resolveMap(this.cfg.map) : findMap(this.cfg.map);
     this.ox = this.map ? (width - ARENA_W) / 2 : 0;
+    this.oy = this.map ? Math.max(0, height - ARENA_H) : 0;
     this.physics.world.gravity.y = this.map?.gravity ?? DEFAULT_GRAVITY;
     if (this.map) {
-      // Coordenadas do mapa continuam 0..960 em qualquer aparelho; a câmera centraliza.
-      this.cameras.main.setScroll(-this.ox, 0);
-      this.physics.world.setBounds(-this.ox, 0, width, height);
+      // Coordenadas do mapa continuam 0..960 x 0..540 em qualquer aparelho; a câmera centraliza
+      // na largura e, em tela mais estreita, mostra céu a mais em cima.
+      this.cameras.main.setScroll(-this.ox, -this.oy);
+      this.physics.world.setBounds(-this.ox, -this.oy, width, height);
       this.buildMap(this.map);
     } else this.buildTrainingGround();
 
@@ -632,9 +646,11 @@ export class GameScene extends Phaser.Scene {
     const remote = this.remotes.get(r.id);
     const at = remote ? { x: remote.sprite.x, y: remote.sprite.y } : this.spawnFor(r.id);
     const controls = new BotControls();
-    const f = makeFighter(this, r.ch, at.x, at.y - 4, controls);
+    let bot: BotFighter | undefined;
+    const gate = new FormGate(controls, () => bot?.f, { now: () => this.time.now, dodging: () => !!bot?.dodge.on });
+    const f = makeFighter(this, r.ch, at.x, at.y - 4, gate);
     f.setCollideWorldBounds(false);
-    const bot = new BotFighter(this, r.id, r.ch, r.name, f, controls);
+    bot = new BotFighter(this, r.id, r.ch, r.name, f, controls, gate);
     if (remote) {
       f.power.hp = Math.max(1, Math.min(remote.hp, f.power.maxHp));
       remote.destroy();
@@ -676,6 +692,7 @@ export class GameScene extends Phaser.Scene {
   private wireBot(bot: BotFighter): void {
     const f = bot.f;
     f.on('melee', (rect: Phaser.Geom.Rectangle, dmg: number, dir: number, kb = 260, opts: MeleeOpts = {}) => {
+      if (bot.dodge.on) return;
       let hits = 0;
       for (const t of this.botTargets(bot)) {
         if (!Phaser.Geom.Rectangle.Overlaps(rect, t.bounds())) continue;
@@ -736,7 +753,8 @@ export class GameScene extends Phaser.Scene {
 
   /** Bot apanhou (de mim, de outro aparelho ou de outro bot). */
   private damageBot(bot: BotFighter, dmg: number, dir: number, kb: number): void {
-    if (bot.ko || bot.invulnerable > 0 || this.ended || bot.dodge.on) return;
+    // Transformando: invencível até a animação acabar.
+    if (bot.ko || bot.invulnerable > 0 || this.ended || bot.dodge.on || bot.f.transforming) return;
     if (bot.f.guardUp && blocksFrom(bot.f.facing, dir)) {
       this.blockHit(bot.f, bot.guard, dmg, dir);
       return;
@@ -877,12 +895,12 @@ export class GameScene extends Phaser.Scene {
       });
       bot.brain.think(this.time.now, {
         x: f.x, y: f.y, vy: b.velocity.y, ground, energy: f.energy, airLeft: bot.air.left,
-        ch: bot.ch, form: f.form, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0,
+        ch: bot.ch, form: f.form, tier: f.formTier, chargeUpgrade: f.chargeUpgrade, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0,
         hurtMs: this.time.now - bot.lastHitAt, dodgeReady: bot.dodge.ready, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
         maxEnergy: f.power.maxKi, ...(f instanceof Sung ? { squad: !!f.squad } : {}),
       },
         foes, { x0: floor.x0, x1: floor.x1, floorY: floor.y, onPlatform: this.onPlatform(f) });
-      bot.controls.update();
+      bot.gate.update();
       if (bot.controls.pressed('dodge') && bot.domainUntil <= this.time.now && bot.dodge.start()) this.startDodge(f);
       this.tryDrop(f, bot.controls);
       f.wantGuard = bot.controls.down('block') && bot.domainUntil <= this.time.now && (bot.guard.ready || (f.guardUp && bot.guard.broken <= 0 && bot.guard.hp > 0));
@@ -989,7 +1007,7 @@ export class GameScene extends Phaser.Scene {
       }
       return;
     }
-    if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed && !this.dodge.on){
+    if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed && !this.dodge.on && !this.player.transforming){
       this.heldMs=1300;
       this.player.disableBody(false,false);
       this.player.setPosition(m.x,m.y);
@@ -1039,7 +1057,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
-    if (this.ko || this.ended || this.invulnerable > 0 || this.dodge.on) return;
+    if (this.ko || this.ended || this.invulnerable > 0 || this.dodge.on || this.player.transforming) return;
     if (this.player.guardUp && blocksFrom(this.player.facing, dir)) {
       if (this.blockHit(this.player, this.guard, dmg, dir)) this.showHint('Seu escudo quebrou!');
       return;
@@ -1218,7 +1236,8 @@ export class GameScene extends Phaser.Scene {
   private buildMap(map: MapDef): void {
     const key = 'map_' + map.id;
     // Laterais extras (telas 19.5:9–21:9): cópia esticada e escurecida atrás do mapa exato.
-    if (this.ox > 0) this.add.image(-this.ox, 0, key).setOrigin(0).setDisplaySize(ARENA_W + this.ox * 2, ARENA_H).setDepth(-11).setTint(0x8a8a9a);
+    // (e em telas mais estreitas que 16:9, a mesma cópia cobre a faixa de cima)
+    if (this.ox > 0 || this.oy > 0) this.add.image(-this.ox, -this.oy, key).setOrigin(0).setDisplaySize(ARENA_W + this.ox * 2, ARENA_H + this.oy).setDepth(-11).setTint(0x8a8a9a);
     this.add.image(0, 0, key).setOrigin(0).setDisplaySize(ARENA_W, ARENA_H).setDepth(-10);
     for (const l of map.ledges) {
       // floor: laje grossa (quedas rápidas não atravessam); block: até o fim da tela; platform: só por cima.
@@ -1368,12 +1387,15 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.drawShields();
-    this.hud.update(this.player.hp, this.player.energy, this.player.form, delta, this.player.power.maxHp, this.player.power.maxKi);
+    const pw = this.player.power;
+    this.hud.update(this.player.hp, this.player.energy, this.player.form, delta, pw.maxHp, pw.maxKi,
+      energyBlink(this.player.formTier, isFull(pw.ki, pw.maxKi), this.gate.meter.progress, this.time.now, this.player.chargeUpgrade));
     const hearts = (id: string) => '♥'.repeat(remainingLives(this.deathsOf.get(id) ?? 0)) || 'ELIMINADO';
     for (const p of this.panels) {
       const bot = this.bots.get(p.id), r = this.remotes.get(p.id);
       const name = this.roster.find((x) => x.id === p.id)?.name ?? '';
-      if (bot) p.hud.update(bot.f.hp, bot.f.energy, bot.f.form, delta, bot.f.power.maxHp, bot.f.power.maxKi);
+      if (bot) p.hud.update(bot.f.hp, bot.f.energy, bot.f.form, delta, bot.f.power.maxHp, bot.f.power.maxKi,
+        energyBlink(bot.f.formTier, isFull(bot.f.power.ki, bot.f.power.maxKi), bot.gate.meter.progress, this.time.now, bot.f.chargeUpgrade));
       else if (r) p.hud.update(r.hp, r.energy, r.form, delta, r.maxHp, r.maxEn);
       p.lives.setText(name + ' ' + hearts(p.id));
     }
@@ -1412,6 +1434,8 @@ export class GameScene extends Phaser.Scene {
 
   /** Golpe corpo a corpo do meu lutador (todos os personagens passam por aqui). */
   private landMelee(rect: Phaser.Geom.Rectangle, dmg: number, dir: number, kb: number, opts: MeleeOpts): void {
+    // Intangível na esquiva: golpe que começou antes não acerta.
+    if (this.dodge.on) return;
     let hits = 0;
     for (const t of this.targets()) {
       if (!Phaser.Geom.Rectangle.Overlaps(rect, t.bounds())) continue;
@@ -1580,7 +1604,7 @@ export class GameScene extends Phaser.Scene {
     const slots = domainSlots(Math.max(1, local.length));
     const back: DomainState['back'] = [{ obj: this.player, x: this.player.x, y: this.player.y }];
     this.releaseGrab(); this.freePlayer();
-    this.physics.world.setBounds(DOMAIN.originX - this.ox, 0, width, height);
+    this.physics.world.setBounds(DOMAIN.originX - this.ox, -this.oy, width, height);
     this.physics.world.setBoundsCollision(true, true, false, false);
     (this.player.body as Phaser.Physics.Arcade.Body).reset(caster ? slots.caster : slots.targets[0]!, DOMAIN.floorY - 10);
     local.forEach((d, i) => {
@@ -1588,7 +1612,7 @@ export class GameScene extends Phaser.Scene {
       back.push({ obj: d.sprite, x: d.sprite.x, y: d.sprite.y });
       (d.sprite.body as Phaser.Physics.Arcade.Body).reset(slots.targets[i]!, DOMAIN.floorY - 10);
     });
-    this.cameras.main.setScroll(DOMAIN.originX - this.ox, 0);
+    this.cameras.main.setScroll(DOMAIN.originX - this.ox, -this.oy);
     this.cameras.main.flash(500, 60, 0, 0);
     const cx = DOMAIN.originX + DOMAIN.width / 2;
     // Domo (effects/dome) crescendo em volta de todos; o último quadro fica.
@@ -1625,14 +1649,14 @@ export class GameScene extends Phaser.Scene {
     for (const b of this.bots.values()) if (d.back.some((x) => x.obj === b.f)) { b.domainUntil = 0; b.domainBack = undefined; }
     // Limites da arena antes de trazer todos de volta: Body.reset prende o corpo nos limites atuais.
     const { width, height } = this.scale;
-    if (this.map) this.physics.world.setBounds(-this.ox, 0, width, height);
+    if (this.map) this.physics.world.setBounds(-this.ox, -this.oy, width, height);
     else this.physics.world.setBounds(0, 0, width, height);
     this.physics.world.setBoundsCollision(...worldBoundsCollision(this.cfg.mode, this.map));
     for (const b of d.back) {
       if (!restore && b.obj === this.player) continue;
       (b.obj.body as Phaser.Physics.Arcade.Body).reset(b.x, b.y - 10);
     }
-    this.cameras.main.setScroll(this.map ? -this.ox : 0, 0);
+    this.cameras.main.setScroll(this.map ? -this.ox : 0, this.map ? -this.oy : 0);
     this.cameras.main.flash(250, 40, 0, 0);
   }
 

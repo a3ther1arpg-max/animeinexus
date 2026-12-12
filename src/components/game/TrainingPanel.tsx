@@ -51,6 +51,8 @@ export function TrainingPanel({ send, onClose }: Props) {
         <input type="checkbox" checked={s.infiniteHp} onChange={(e) => patch({ infiniteHp: e.target.checked })} /></label>
       <label className={row}><span>Energia infinita</span>
         <input type="checkbox" checked={s.infiniteKi} onChange={(e) => patch({ infiniteKi: e.target.checked })} /></label>
+      <label className={row}><span>Transformar com qualquer vida</span>
+        <input type="checkbox" checked={s.freeForms} onChange={(e) => patch({ freeForms: e.target.checked })} /></label>
       <div className="mt-2 flex gap-2">
         <button className={btn} onClick={() => { setHp(100); setKi(100); send({ t: "restore" }); }}>Restaurar tudo</button>
         <button className={btn} onClick={() => send({ t: "kill-self" })}>Me derrubar</button>

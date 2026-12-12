@@ -1,4 +1,5 @@
 import { guardStance, steerDuringAttack } from "../guard";
+import type { Tier } from "../transformRules";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
@@ -204,6 +205,20 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     this.form = "base";
     this.setAlpha(1).setPosition(x, y).setVelocity(0, 0);
     this.play("jotaro_base:idle");
+  }
+
+  // ---- transformações em sequência (formGate.ts): K = Star Platinum rápido, G = força total
+  get formTier(): Tier {
+    return this.form === "ultimate" ? 2 : this.form === "quick" ? 1 : 0;
+  }
+  get transforming(): boolean {
+    return this.action === "transform";
+  }
+  readonly chargeUpgrade = true;
+  upgrade(): boolean {
+    const b = this.body as Phaser.Physics.Arcade.Body;
+    if (this.form !== "quick" || this.action || this.stun > 0 || !(b.blocked.down || b.touching.down)) return false;
+    return this.transform("G");
   }
 
   private transform(key: "K" | "G") {

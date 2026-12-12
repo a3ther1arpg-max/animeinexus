@@ -6,6 +6,8 @@ export interface TrainingSettings {
   infiniteHp: boolean;
   /** Energia sempre cheia. */
   infiniteKi: boolean;
+  /** Transformar com qualquer vida (sem precisar estar pela metade). */
+  freeForms: boolean;
   /** Qualquer golpe derruba o boneco na hora. */
   oneHitKill: boolean;
   /** Vida máxima dos bonecos (novos e atuais). */
@@ -17,6 +19,7 @@ export interface TrainingSettings {
 export const TRAINING_DEFAULTS: TrainingSettings = {
   infiniteHp: false,
   infiniteKi: false,
+  freeForms: false,
   oneHitKill: false,
   dummyHp: DUMMY_HP,
   speed: 1,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Stage } from "./CharacterPicker";
 import { MAPS, findMap, mapImage, mapThumb } from "@/game/maps";
 import { RANDOM_MAP, type WheelSlice } from "@/game/lobby";
 
@@ -47,16 +48,11 @@ export function MapRoulette({
 
   const final = findMap(map) ?? MAPS[0]!;
   return (
-    <div className="relative aspect-video w-[min(100vw,177.78dvh)] overflow-hidden">
-      <img
-        src={mapImage(
+    <Stage bg={mapImage(
           stopped
             ? final.id
             : ((wheel[at]?.map === RANDOM_MAP ? MAPS[0]!.id : wheel[at]?.map) ?? final.id),
-        )}
-        alt=""
-        className="absolute inset-0 h-full w-full scale-110 object-cover blur-md brightness-[0.35] transition-all"
-      />
+        )} look="scale-110 blur-md brightness-[0.35] transition-all">
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-[4%]">
         <h2 className="font-game text-[5vmin] text-game-gold drop-shadow-[0_3px_0_oklch(0.3_0.1_30)]">
           ROLETA DE MAPAS
@@ -102,6 +98,6 @@ export function MapRoulette({
           {final.name}
         </p>
       </div>
-    </div>
+    </Stage>
   );
 }

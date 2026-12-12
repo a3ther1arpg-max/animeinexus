@@ -1,4 +1,5 @@
 import { guardStance, steerDuringAttack } from '../guard';
+import type { Tier } from '../transformRules';
 import * as Phaser from 'phaser';
 import type { Controls } from '../input';
 import { OVERRIDE_ANCHOR } from '../spriteOverrides';
@@ -55,6 +56,23 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
   }
   get form(): NarutoForm {
     return this.kyubi ? 'kyubi' : this.sage ? 'sage' : 'normal';
+  }
+
+  // ---- transformações em sequência (formGate.ts): K = Modo Sábio, G = Modo 1 Cauda
+  get formTier(): Tier {
+    return this.kyubi ? 2 : this.sage ? 1 : 0;
+  }
+  get transforming(): boolean {
+    return this.action === 'transform' || this.action === 'untransform' || this.action === 'sage-transform-a' || this.action === 'sage-transform-b';
+  }
+  readonly chargeUpgrade = true;
+  /** Modo Sábio → Modo 1 Cauda. */
+  upgrade(): boolean {
+    const b = this.body as Phaser.Physics.Arcade.Body;
+    if (!this.sage || this.dead || this.action !== 'none' || this.stun > 0 || !(b.blocked.down || b.touching.down)) return false;
+    this.sage = false;
+    this.startTransform();
+    return true;
   }
 
   /** Prefixo das animações da forma atual. */

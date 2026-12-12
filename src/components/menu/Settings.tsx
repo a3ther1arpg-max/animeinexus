@@ -19,11 +19,24 @@ import {
 import { shrinkAvatar, signInWithGoogle, signOut, updateProfile, useAccount } from "./account";
 import { Avatar } from "./Avatar";
 import { MENU_ART } from "./MainMenu";
+import { TouchEditor } from "./TouchEditor";
+import {
+  RESOLUTIONS,
+  WINDOW_MODES,
+  applyDisplay,
+  loadDisplay,
+  resolutionLabel,
+  resolutionSupported,
+  saveDisplay,
+  type DisplaySettings,
+} from "@/game/display";
 
-export type SettingsTab = "controls" | "audio" | "account" | "history";
+export type SettingsTab = "controls" | "display" | "touch" | "audio" | "account" | "history";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "controls", label: "CONTROLES" },
+  { id: "display", label: "TELA" },
+  { id: "touch", label: "HUD CELULAR" },
   { id: "audio", label: "ÁUDIO" },
   { id: "account", label: "CONTA E USUÁRIO" },
   { id: "history", label: "HISTÓRICO" },
@@ -36,9 +49,8 @@ const label = "font-game text-[1.4cqw] tracking-wide text-background";
 export function Settings({ onBack, initialTab = "controls" }: { onBack: () => void; initialTab?: SettingsTab }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   return (
-    <Stage>
+    <Stage bg={MENU_ART} look="blur-sm brightness-[0.35]">
       <div className="absolute inset-0 overflow-hidden [container-type:size]">
-        <img src={MENU_ART} alt="" className="absolute inset-0 h-full w-full object-cover blur-[0.3cqw] brightness-[0.35]" />
         <div className="absolute inset-[5%] flex gap-[1.6cqw]">
           <nav className="flex w-[22%] flex-col gap-[1.4cqh]">
             <h2 className="mb-[1cqh] font-game text-[3.2cqw] tracking-wide text-game-gold drop-shadow-[0_0.3cqh_0_oklch(0.3_0.1_30)]">
@@ -63,6 +75,8 @@ export function Settings({ onBack, initialTab = "controls" }: { onBack: () => vo
           </nav>
           <section className="min-w-0 flex-1 overflow-y-auto rounded-[0.8cqw] border-[0.22cqw] border-game-gold bg-[oklch(0.15_0.05_265/0.9)] p-[2cqw]">
             {tab === "controls" && <Controls />}
+            {tab === "display" && <Display />}
+            {tab === "touch" && <TouchHud />}
             {tab === "audio" && <Audio />}
             {tab === "account" && <Account />}
             {tab === "history" && <History />}
@@ -151,6 +165,75 @@ function Slider({ name, value, onChange, disabled }: { name: string; value: numb
       />
       <span className="w-[4cqw] text-right font-game text-[1.4cqw] text-game-gold">{value}</span>
     </label>
+  );
+}
+
+function Display() {
+  const [d, setD] = useState<DisplaySettings>(() => loadDisplay());
+  const [canRes, setCanRes] = useState(false);
+  useEffect(() => setCanRes(resolutionSupported()), []);
+  const change = (next: DisplaySettings) => {
+    setD(next);
+    saveDisplay(next);
+    applyDisplay(next);
+  };
+  return (
+    <div className="flex flex-col gap-[3cqh]">
+      <h3 className="font-game text-[2.2cqw] tracking-wide text-game-gold">TELA</h3>
+      <div className="flex flex-col gap-[1.4cqh]">
+        <span className={label}>MODO</span>
+        <div className="flex flex-wrap gap-[1cqw]">
+          {WINDOW_MODES.map((m) => (
+            <button
+              key={m.id}
+              title={m.hint}
+              aria-pressed={d.mode === m.id}
+              onClick={() => change({ ...d, mode: m.id })}
+              className={`${smallBtn} ${d.mode === m.id ? "" : "opacity-60 grayscale-[0.4]"}`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-[1.15cqw] text-background/70">{WINDOW_MODES.find((m) => m.id === d.mode)?.hint}</p>
+      </div>
+      <label className="flex flex-col gap-[1.4cqh]">
+        <span className={label}>RESOLUÇÃO</span>
+        <select
+          value={d.resolution}
+          disabled={!canRes}
+          onChange={(e) => change({ ...d, resolution: e.target.value })}
+          className="w-[40%] cursor-pointer rounded-[0.4cqw] border-[0.15cqw] border-game-gold bg-[oklch(0.2_0.05_265)] px-[1cqw] py-[0.8cqh] font-game text-[1.4cqw] text-background disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {RESOLUTIONS.map((r) => (
+            <option key={r} value={r}>
+              {resolutionLabel(r)}
+            </option>
+          ))}
+        </select>
+        {!canRes && (
+          <p className="text-[1.15cqw] text-background/70">
+            No navegador o jogo acompanha o tamanho da janela; a resolução muda no app para PC.
+          </p>
+        )}
+      </label>
+    </div>
+  );
+}
+
+function TouchHud() {
+  const [editing, setEditing] = useState(false);
+  return (
+    <div className="flex flex-col gap-[3cqh]">
+      <h3 className="font-game text-[2.2cqw] tracking-wide text-game-gold">HUD CELULAR</h3>
+      <p className="text-[1.3cqw] text-background/85">
+        Arraste os botões de toque para onde preferir e mude o tamanho de cada um. Fica salvo neste aparelho.
+      </p>
+      <button className={`${smallBtn} self-start`} onClick={() => setEditing(true)}>
+        EDITAR HUD
+      </button>
+      {editing && <TouchEditor onClose={() => setEditing(false)} />}
+    </div>
   );
 }
 

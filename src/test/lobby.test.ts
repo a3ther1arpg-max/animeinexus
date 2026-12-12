@@ -202,10 +202,16 @@ describe("Bot usa o kit do personagem", () => {
     return { pressed, held };
   };
 
-  it("Goku transforma em Super Sayajin com energia e segura Q para carregar o ki", () => {
-    expect(run({ ...base, ch: "goku", form: "normal", energy: 90 }, 900).pressed.has("ssj")).toBe(
-      true,
-    );
+  it("bot transforma em sequência: K com metade da vida e energia cheia, depois segura C para subir", () => {
+    // vida cheia: não transforma
+    expect(run({ ...base, ch: "goku", form: "normal", tier: 0, chargeUpgrade: true, energy: 100 }, 900).pressed.has("kaioken")).toBe(false);
+    // vida pela metade e energia cheia: K
+    const low = { ...base, hp: 70, ch: "goku" as const, form: "normal", tier: 0 as const, chargeUpgrade: true, energy: 100 };
+    expect(run(low, 900).pressed.has("kaioken")).toBe(true);
+    // nunca aperta G para transformar
+    expect(run(low, 900).pressed.has("ssj")).toBe(false);
+    // na forma do K com a energia cheia: segura carregar (para subir de forma)
+    expect(run({ ...low, form: "kaioken", tier: 1 }, 900).held.has("charge")).toBe(true);
     const shot = run({ ...base, ch: "goku", form: "ssj", energy: 60 }, 800);
     expect(shot.held.has("shoot")).toBe(true);
   });

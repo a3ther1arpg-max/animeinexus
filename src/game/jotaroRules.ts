@@ -45,14 +45,17 @@ export const JOTARO_SPEED: Record<JotaroForm, [number, number]> = {
   ultimate: [150, 300],
 };
 
-/** M1: dois golpes diferentes (a = soco, b = gancho). `hit` = quadro do Phaser (começa em 1). */
+/**
+ * M1: dois golpes diferentes (a = soco, b = gancho). `hit` = quadro do Phaser (começa em 1).
+ * Alcance na mesma faixa dos outros (Sung 72–92, Goku 95): o Stand não acerta de longe.
+ */
 export const JOTARO_STRIKE: Record<
   JotaroForm,
   { hit: [number, number]; reach: [number, number]; dmg: [number, number]; kb: [number, number] }
 > = {
-  base: { hit: [3, 3], reach: [70, 74], dmg: [6, 9], kb: [70, 300] },
-  quick: { hit: [3, 3], reach: [96, 92], dmg: [7, 10], kb: [80, 320] },
-  ultimate: { hit: [3, 3], reach: [118, 110], dmg: [9, 13], kb: [90, 380] },
+  base: { hit: [3, 3], reach: [72, 80], dmg: [6, 9], kb: [70, 300] },
+  quick: { hit: [3, 3], reach: [78, 84], dmg: [7, 10], kb: [80, 320] },
+  ultimate: { hit: [3, 3], reach: [84, 92], dmg: [9, 13], kb: [90, 380] },
 };
 
 /** Q base: investida com soco. */
@@ -81,7 +84,7 @@ export const ORA_RUSH = {
   frames: [0, 1, 2, 3, 2, 3, 2, 3, 2, 3],
   fps: 16,
   hitFrom: 3,
-  reach: 120,
+  reach: 96,
   dmg: 2,
   kb: 40,
   finalDmg: 8,

@@ -1,6 +1,7 @@
 import type { Action } from "./touch";
 import type { Controls } from "./input";
 import type { CharacterId } from "./net";
+import { AWAKEN_HP_PCT, UPGRADE_HOLD_MS, isFull, type Tier } from "./transformRules";
 
 /**
  * Bots: substituem quem não apareceu na fila, quem saiu da partida ou ocupam vagas na sala
@@ -69,6 +70,10 @@ export interface BotView {
   /** Personagem e forma atual (para usar os poderes certos). */
   ch?: CharacterId;
   form?: string;
+  /** Transformações em sequência: 0 base, 1 forma do K, 2 forma do G. */
+  tier?: Tier;
+  /** Sobe da forma do K para a do G segurando carregar (todos menos o Itadori). */
+  chargeUpgrade?: boolean;
   hp?: number;
   maxHp?: number;
   /** Itadori: Punho Divergente já ligado. */
@@ -204,14 +209,13 @@ interface SpecialMove {
 }
 
 /**
- * Kit de cada personagem: o Q de cada forma e para qual forma ir (tecla + energia).
- * Formas "base" são as que o bot tenta deixar para trás.
+ * Kit de cada personagem: o Q de cada forma e se carrega energia com C. As transformações
+ * seguem as regras de transformRules.ts (iguais para todos).
  */
 const KITS: Record<
   CharacterId,
   {
     specials: Record<string, SpecialMove>;
-    forms: { from: string; key: "kaioken" | "ssj"; energy: number; hpPct?: number }[];
     charges: boolean;
   }
 > = {
@@ -221,10 +225,6 @@ const KITS: Record<
       kaioken: { min: 120, max: 620, holdMs: [250, 700], ground: true, energy: 20 },
       ssj: { min: 120, max: 680, holdMs: [400, 1100], ground: true, energy: 25 },
     },
-    forms: [
-      { from: "normal", key: "ssj", energy: 70 },
-      { from: "normal", key: "kaioken", energy: 30, hpPct: 0.65 },
-    ],
     charges: true,
   },
   naruto: {
@@ -233,10 +233,6 @@ const KITS: Record<
       sage: { min: 0, max: 520, ground: true, energy: 30 },
       kyubi: { min: 0, max: 280, ground: true, energy: 20 },
     },
-    forms: [
-      { from: "normal", key: "kaioken", energy: 100 },
-      { from: "normal", key: "ssj", energy: 100 },
-    ],
     charges: true,
   },
   luffy: {
@@ -245,10 +241,6 @@ const KITS: Record<
       haki: { min: 0, max: 260, energy: 20 },
       gear: { min: 0, max: 300, ground: true, energy: 20 },
     },
-    forms: [
-      { from: "normal", key: "ssj", energy: 60 },
-      { from: "normal", key: "kaioken", energy: 40 },
-    ],
     charges: true,
   },
   frieren: {
@@ -257,22 +249,14 @@ const KITS: Record<
       awake: { min: 90, max: 680, energy: 15 },
       staff: { min: 90, max: 720, energy: 20 },
     },
-    forms: [
-      { from: "sleepy", key: "kaioken", energy: 0 },
-      { from: "awake", key: "ssj", energy: 45 },
-    ],
     charges: true,
   },
   jotaro: {
     specials: {
       base: { min: 60, max: 300, energy: 15 },
       quick: { min: 0, max: 420, energy: 40 },
-      ultimate: { min: 0, max: 170, energy: 25 },
+      ultimate: { min: 0, max: 130, energy: 25 },
     },
-    forms: [
-      { from: "base", key: "ssj", energy: 55 },
-      { from: "base", key: "kaioken", energy: 20 },
-    ],
     charges: true,
   },
   itadori: {
@@ -281,7 +265,6 @@ const KITS: Record<
       shibuya: { min: 0, max: 110, energy: 15 },
       sukuna: { min: 0, max: 340, energy: 40, dy: 160 },
     },
-    forms: [{ from: "base", key: "kaioken", energy: 30 }],
     // Energia amaldiçoada só sobe acertando: carregar com C não adianta.
     charges: false,
   },
@@ -292,10 +275,6 @@ const KITS: Record<
       incompleto: { min: 0, max: 520, ground: true, energy: 45 },
       monarca: { min: 0, max: 520, ground: true, energy: 55 },
     },
-    forms: [
-      { from: "base", key: "ssj", energy: 100 },
-      { from: "base", key: "kaioken", energy: 60 },
-    ],
     charges: true,
   },
 };
@@ -429,16 +408,27 @@ export class BotBrain {
       return;
     }
 
-    // Transformação: quando tem energia (e vida, no Kaioken) e o alvo não está colado.
-    if (now >= this.nextForm && me.ground && (adx > 110 || this.rng() < 0.4)) {
+    // Transformações em sequência: K com a vida pela metade e energia cheia; depois, com a
+    // energia cheia de novo, segura carregar para subir para a forma do G.
+    const full = isFull(me.energy, me.maxEnergy ?? 100);
+    if (me.tier !== undefined && now >= this.nextForm && me.ground && (adx > 110 || this.rng() < 0.4)) {
       this.nextForm = now + between(this.rng, BOT.formGapMs);
-      const t = kit.forms.find(
-        (f) => f.from === form && me.energy >= f.energy && hpPct >= (f.hpPct ?? 0),
-      );
-      if (t) {
-        c.tap(t.key);
+      if (me.tier === 0 && full && hpPct <= AWAKEN_HP_PCT) {
+        c.tap("kaioken");
         return;
       }
+      if (me.tier === 1 && me.chargeUpgrade && full && adx > 160) {
+        this.chargeUntil = now + UPGRADE_HOLD_MS + 400;
+        c.hold("charge", true);
+        return;
+      }
+    }
+    // Vida pela metade sem energia cheia (ou na forma do K, para subir): enche a barra de longe.
+    const wantsFull = (me.tier === 0 && hpPct <= AWAKEN_HP_PCT) || (me.tier === 1 && me.chargeUpgrade);
+    if (wantsFull && !full && kit.charges && me.ground && adx > 260 && this.rng() < 0.3) {
+      this.chargeUntil = now + 900 + this.rng() * 600;
+      c.hold("charge", true);
+      return;
     }
 
     // Poder (Q) da forma atual, no alcance certo.

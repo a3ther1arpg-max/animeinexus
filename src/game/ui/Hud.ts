@@ -103,11 +103,11 @@ export class Hud {
     this.enText.destroy();
   }
 
-  private fill(b: Bar, pct: number, color: number): void {
+  private fill(b: Bar, pct: number, color: number, alpha = 1): void {
     const { x, y, s } = this;
     const p = Phaser.Math.Clamp(pct, 0, 1);
     if (p <= 0) return;
-    this.g.fillStyle(color, 1);
+    this.g.fillStyle(color, alpha);
     this.g.fillPoints(
       [
         new Phaser.Math.Vector2(x + b.tl * s, y + b.y0 * s),
@@ -121,7 +121,8 @@ export class Hud {
     this.g.fillRect(x + (b.tl + 4) * s, y + (b.y0 + 4) * s, (b.tr - b.tl) * p * s * 0.97, (b.y1 - b.y0) * 0.25 * s);
   }
 
-  update(hp: number, energy: number, form: string, delta: number, maxHp = HP_MAX, maxEn = 100): void {
+  /** `enAlpha` < 1 faz a barra de energia piscar (dá para subir de forma). */
+  update(hp: number, energy: number, form: string, delta: number, maxHp = HP_MAX, maxEn = 100, enAlpha = 1): void {
     const geo = this.geo;
     this.g.clear();
     this.fill(geo.hp, 1, 0x10151a);
@@ -134,7 +135,7 @@ export class Hud {
       this.flash -= delta;
       enColor = 0xff4444;
     }
-    this.fill(geo.en, energy / maxEn, enColor);
+    this.fill(geo.en, energy / maxEn, enColor, enAlpha);
     this.hpText.setText(`VIDA ${Math.ceil(hp)}`);
     // Energia padrão em %; quem tem mais que 100 (Sung) mostra o número e o máximo.
     const label = ENERGY[this.ch]?.label ?? 'KI';

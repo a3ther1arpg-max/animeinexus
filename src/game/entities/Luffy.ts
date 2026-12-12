@@ -1,4 +1,5 @@
 import { guardStance, steerDuringAttack } from "../guard";
+import type { Tier } from "../transformRules";
 import * as Phaser from "phaser";
 import type { Controls } from "../input";
 import { PowerState } from "../forms";
@@ -42,6 +43,26 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
   }
   get hp() {
     return this.power.hp;
+  }
+
+  // ---- transformações em sequência (formGate.ts): K = Haki, G = Gear
+  get formTier(): Tier {
+    return this.form === "gear" ? 2 : this.form === "haki" ? 1 : 0;
+  }
+  get transforming(): boolean {
+    return this.action === "transform-a" || this.action === "transform-b";
+  }
+  readonly chargeUpgrade = true;
+  /** Haki → Gear. */
+  upgrade(): boolean {
+    const b = this.body as Phaser.Physics.Arcade.Body;
+    if (this.form !== "haki" || this.action !== "none" || this.stun > 0 || !(b.blocked.down || b.touching.down)) return false;
+    this.form = "normal";
+    this.pending = "gear";
+    this.action = "transform-a";
+    this.setVelocityX(0).setFlipX(this.facing < 0);
+    this.anims.play("luffy:transform-gear-a");
+    return true;
   }
   get energy() {
     return this.power.ki;

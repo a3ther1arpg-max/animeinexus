@@ -1,4 +1,5 @@
 import { guardStance, steerDuringAttack } from '../guard';
+import type { Tier } from '../transformRules';
 import * as Phaser from 'phaser';
 import { FORM_SHEETS } from '../sheets';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, shouldMirrorMovement } from '../spriteOverrides';
@@ -106,6 +107,23 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   get form(): FormId {
     return this.power.form;
+  }
+
+  // ---- transformações em sequência (formGate.ts): K = Kaioken, G = Super Sayajin
+  get formTier(): Tier {
+    return this.power.form === 'ssj' ? 2 : this.power.form === 'kaioken' ? 1 : 0;
+  }
+  get transforming(): boolean {
+    return this.locked;
+  }
+  readonly chargeUpgrade = true;
+  /** Kaioken → Super Sayajin (direto, sem voltar ao normal antes). */
+  upgrade(): boolean {
+    const b = this.body as Phaser.Physics.Arcade.Body;
+    if (this.power.form !== 'kaioken' || this.locked || this.punching || this.shotState !== 'idle' || !(b.blocked.down || b.touching.down)) return false;
+    this.power.form = 'normal';
+    this.toggleForm('ssj');
+    return this.locked;
   }
   get ki(): number {
     return this.power.ki;
