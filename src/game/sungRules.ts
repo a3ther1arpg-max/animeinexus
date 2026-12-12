@@ -29,8 +29,12 @@ export const SHADOW_ANIMS: Record<ShadowKind, readonly string[]> = {
   igris: ["spawn", "idle", "walk", "attack1", "attack2", "death"],
   beru: ["spawn", "idle", "move", "attack1", "attack2", "death"],
 };
-/** Tiras mais largas (o golpe de espada passa da célula de 256). */
-const WIDE: Record<string, number> = { "igris/attack1": 448, "igris/attack2": 448 };
+/** Tiras mais largas (o golpe de espada do Igris e o bote do Beru passam da célula de 256). */
+const WIDE: Record<string, number> = {
+  "igris/attack1": 448,
+  "igris/attack2": 448,
+  "beru/attack2": 448,
+};
 
 export interface SheetSpec {
   key: string;
