@@ -3,9 +3,9 @@
   "appName": "Anime Nexus",
   "webDir": "www",
   "server": {
-    "url": "https://animeinexus.lovable.app/jogar",
+    "url": "https://animeninexus.lovable.app/jogar",
     "androidScheme": "https",
-    "allowNavigation": ["animeinexus.lovable.app", "oauth.lovable.app", "accounts.google.com", "*.google.com", "*.supabase.co"],
+    "allowNavigation": ["animeninexus.lovable.app", "oauth.lovable.app", "accounts.google.com", "*.google.com", "*.supabase.co"],
     "errorPath": "index.html"
   },
   "android": {

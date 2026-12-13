@@ -6,7 +6,7 @@ const path = require("node:path");
 const display = require("./display.cjs");
 
 /** Endereço do jogo. NEXUS_URL troca para testar (ex.: http://localhost:5173/jogar). */
-const GAME_URL = process.env.NEXUS_URL || "https://animeinexus.lovable.app/jogar";
+const GAME_URL = process.env.NEXUS_URL || "https://animeninexus.lovable.app/jogar";
 const GAME_ORIGIN = new URL(GAME_URL).origin;
 
 /** Páginas que abrem dentro da janela: o jogo e o login com Google (Lovable Cloud). */
