@@ -28,13 +28,14 @@ export const smallBtn =
 const quietBtn = "cursor-pointer px-[0.4cqw] font-game text-[1.1cqw] text-background/60 hover:text-game-gold";
 const sectionTitle = "font-game text-[1.2cqw] tracking-widest text-background/60";
 
-/** Janela lateral: desliza da direita para a esquerda e fica presa no canto. */
+/** Janela lateral: desliza da direita para a esquerda e fica presa no canto. Fechada, some de vez
+ *  (invisible) ao fim da animação, para não aparecer na sobra lateral das telas mais largas que 16:9. */
 function Drawer({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <aside
       aria-hidden={!open}
       aria-label={title}
-      className={`absolute bottom-[3%] right-[1.6%] top-[18%] z-30 flex w-[28%] flex-col gap-[1.4cqh] p-[1.1cqw] transition-transform duration-300 ease-out ${panel} ${open ? "translate-x-0" : "pointer-events-none translate-x-[110%]"}`}
+      className={`absolute bottom-[3%] right-[1.6%] top-[18%] z-30 flex w-[28%] flex-col gap-[1.4cqh] p-[1.1cqw] transition-[transform,visibility] duration-300 ease-out ${panel} ${open ? "visible translate-x-0" : "pointer-events-none invisible translate-x-[110%]"}`}
     >
       <header className="flex items-center justify-between">
         <h3 className="font-game text-[2.4cqw] tracking-wide text-game-gold">{title}</h3>

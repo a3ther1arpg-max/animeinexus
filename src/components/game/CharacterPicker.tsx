@@ -11,7 +11,9 @@ import { SELECT_ART, preloadSelectArt } from "./selectArt";
  */
 export function Stage({ children, bg, look = "", blurBg = false }: { children: React.ReactNode; bg?: string; look?: string; blurBg?: boolean }) {
   return (
-    <div className="absolute inset-0 overflow-hidden">
+    // overflow-clip (e não hidden): corta igual, mas não deixa o navegador rolar o fundo para o lado
+    // quando um painel desliza para fora da área 16:9.
+    <div className="absolute inset-0 overflow-clip">
       {bg && (
         <img
           src={bg}

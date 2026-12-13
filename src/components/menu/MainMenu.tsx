@@ -35,7 +35,9 @@ export function MainMenu({
   return (
     <Stage bg={MENU_ART}>
       <div role="img" aria-label="Anime Nexus" className="absolute inset-0 [container-type:size]">
-        {/* sombra na esquerda para os botões lerem bem sobre o céu */}
+        {/* sombra na esquerda para os botões lerem bem sobre o céu; em telas mais largas que 16:9
+            ela continua até a borda da janela, sem emenda na beira da área do menu */}
+        <div className="pointer-events-none absolute inset-y-0 right-full w-[100vw] bg-[oklch(0.12_0.05_265/0.75)]" />
         <div className="pointer-events-none absolute inset-y-0 left-0 w-[36%] bg-gradient-to-r from-[oklch(0.12_0.05_265/0.75)] to-transparent" />
         <nav className="absolute left-[3%] top-[27%] flex w-[27%] flex-col gap-[2.2cqh]">
           {BUTTONS.map(({ id, label, tone, Icon }, i) => (
