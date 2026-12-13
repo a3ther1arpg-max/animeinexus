@@ -201,7 +201,7 @@ function Display() {
         <span className={label}>RESOLUÇÃO</span>
         <select
           value={d.resolution}
-          disabled={!canRes}
+          disabled={!canRes || d.mode !== "windowed"}
           onChange={(e) => change({ ...d, resolution: e.target.value })}
           className="w-[40%] cursor-pointer rounded-[0.4cqw] border-[0.15cqw] border-game-gold bg-[oklch(0.2_0.05_265)] px-[1cqw] py-[0.8cqh] font-game text-[1.4cqw] text-background disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -211,11 +211,13 @@ function Display() {
             </option>
           ))}
         </select>
-        {!canRes && (
-          <p className="text-[1.15cqw] text-background/70">
-            No navegador o jogo acompanha o tamanho da janela; a resolução muda no app para PC.
-          </p>
-        )}
+        <p className="text-[1.15cqw] text-background/70">
+          {!canRes
+            ? "No navegador o jogo acompanha o tamanho da janela; a resolução muda no app para PC."
+            : d.mode === "windowed"
+              ? "Tamanho da janela no modo Janela."
+              : "Em tela cheia e janela cheia o jogo usa o monitor inteiro."}
+        </p>
       </label>
     </div>
   );

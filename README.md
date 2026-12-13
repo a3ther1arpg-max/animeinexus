@@ -4,7 +4,7 @@ Tenho esse projeto de teste de jogo aqui em phaser, consegue extrair e tentar ex
 
 This project was built with [Lovable](https://lovable.dev).
 
-**Live app**: https://testenexus.lovable.app
+**Live app**: https://animeinexus.lovable.app
 
 ## Build with Lovable
 

@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable";
+import { OAUTH_RETURN_KEY } from "@/lib/oauthReturn";
 import {
   HISTORY_MAX,
   codeFromUserId,
@@ -146,6 +147,11 @@ export const myNick = () => getAccount().profile.nick;
 
 export async function signInWithGoogle(): Promise<string | null> {
   try {
+    try {
+      sessionStorage.setItem(OAUTH_RETURN_KEY, "1");
+    } catch {
+      /* sem sessionStorage: a página inicial ainda repassa pelos parâmetros da volta */
+    }
     const result = await lovable.auth.signInWithOAuth("google", {
       redirect_uri: window.location.origin,
     });

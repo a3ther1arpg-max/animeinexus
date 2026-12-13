@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Anime Nexus</title>
+    <style>
+      html, body { height: 100%; margin: 0; background: #1a1a2e; color: #fff; font-family: system-ui, sans-serif; }
+      body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; padding: 24px; box-sizing: border-box; }
+      h1 { color: #f5c542; font-size: 32px; margin: 0; letter-spacing: 1px; }
+      p { opacity: 0.8; margin: 0; max-width: 420px; }
+      button { font: inherit; font-weight: 700; font-size: 18px; color: #f5c542; background: linear-gradient(#e8552f, #b3261e); border: 3px solid #f5c542; border-radius: 10px; padding: 8px 28px; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <h1>SEM CONEXÃO</h1>
+    <p>O Anime Nexus precisa de internet para abrir o jogo. Confira a conexão e tente de novo.</p>
+    <button onclick="location.href = new URLSearchParams(location.search).get('url') || 'https://animeinexus.lovable.app/jogar'">TENTAR DE NOVO</button>
+  </body>
+</html>

@@ -18,6 +18,12 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it("serves the game at /jogar (the apps and Google sign-in open it directly)", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    expect(router.matchRoutes("/jogar").at(-1)?.routeId).toBe("/jogar");
+  });
 });
 
 describe("Character selection", () => {

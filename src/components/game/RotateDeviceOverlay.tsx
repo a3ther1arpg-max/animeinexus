@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { RotateCw, Smartphone } from "lucide-react";
+import { useRouterState } from "@tanstack/react-router";
 
 /** Celular/tablet (toque) segurado em pé. */
 const PORTRAIT_TOUCH = "(orientation: portrait) and (pointer: coarse)";
@@ -24,10 +25,14 @@ function usePortraitTouch() {
   return portrait;
 }
 
-/** Tela "Gire o aparelho": cobre tudo no celular em retrato e some sozinha ao deitar o aparelho. */
+/**
+ * Tela "Gire o aparelho": cobre tudo no celular em retrato e some sozinha ao deitar o aparelho.
+ * Só no jogo: a página inicial (apresentação e downloads) funciona em pé.
+ */
 export function RotateDeviceOverlay() {
   const portrait = usePortraitTouch();
-  if (!portrait) return null;
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  if (!portrait || path === "/") return null;
   return (
     <div
       role="alertdialog"

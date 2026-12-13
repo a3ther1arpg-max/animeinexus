@@ -45,3 +45,17 @@ describe("touch layout", () => {
     expect(loadTouchLayout().left).toEqual({ x: 30, y: 40, size: 20 });
   });
 });
+
+import { oauthForward } from "@/lib/oauthReturn";
+
+describe("Google sign-in return", () => {
+  it("forwards to the game with whatever the login sent", () => {
+    expect(oauthForward("", "#access_token=a&refresh_token=b", false)).toBe("/jogar#access_token=a&refresh_token=b");
+    expect(oauthForward("?code=x", "", false)).toBe("/jogar?code=x");
+    expect(oauthForward("", "", true)).toBe("/jogar");
+  });
+  it("leaves normal visits on the landing page", () => {
+    expect(oauthForward("", "#downloads", false)).toBeNull();
+    expect(oauthForward("?ref=site", "", false)).toBeNull();
+  });
+});

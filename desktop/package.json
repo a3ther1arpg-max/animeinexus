@@ -1,0 +1,43 @@
+{
+  "name": "anime-nexus-desktop",
+  "productName": "Anime Nexus",
+  "version": "1.0.0",
+  "description": "Anime Nexus para Windows: abre o jogo online em tela cheia e se atualiza sozinho.",
+  "author": "Anime Nexus",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.animenexus.desktop",
+    "productName": "Anime Nexus",
+    "copyright": "Anime Nexus",
+    "files": ["main.cjs", "preload.cjs", "display.cjs", "offline.html", "build/icon.png"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Anime Nexus",
+      "artifactName": "AnimeNexus-Setup.${ext}"
+    },
+    "publish": [{ "provider": "github", "owner": "a3ther1arpg-max", "repo": "animeinexus", "releaseType": "release" }]
+  }
+}

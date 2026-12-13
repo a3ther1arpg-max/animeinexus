@@ -1,0 +1,133 @@
+# Gera o instalador do Windows e o APK do Android e publica nas Releases do GitHub.
+# A página inicial do site baixa sempre a última versão (releases/latest/download/...).
+#
+# Como lançar uma versão:
+#   - na aba Actions > "Lançar apps" > Run workflow, informando a versão (ex.: 1.0.1); ou
+#   - enviando uma tag: git tag v1.0.1 && git push origin v1.0.1
+#
+# O conteúdo do jogo vem do site publicado, então só é preciso lançar versão nova quando os
+# apps em si mudam (pasta desktop/ ou mobile/).
+name: Lançar apps
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão (ex.: 1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - id: v
+        env:
+          INPUT: ${{ github.event.inputs.version }}
+        run: |
+          V="${INPUT:-${GITHUB_REF_NAME#v}}"
+          V="${V#v}"
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Versão inválida: $V (use 1.2.3)"; exit 1; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+      # Rascunho: os links de download só passam a apontar para esta versão quando os dois
+      # arquivos estiverem prontos (job "publish").
+      - name: Criar rascunho da versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Anime Nexus $VERSION" \
+            --notes "Windows: baixe AnimeNexus-Setup.exe. Android: baixe AnimeNexus.apk. Quem já tem o app no PC recebe esta versão sozinho."
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm version "${{ needs.prepare.outputs.version }}" --no-git-tag-version --allow-same-version
+      - run: npx electron-builder --win --publish never
+      # latest.yml + blockmap: é o que o app instalado consulta para se atualizar sozinho.
+      - name: Enviar instalador
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" dist/AnimeNexus-Setup.exe dist/AnimeNexus-Setup.exe.blockmap dist/latest.yml --clobber --repo "$GITHUB_REPOSITORY"
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx cap sync android
+      # Chave fixa (segredos do repositório): sem ela o Android não deixa instalar uma versão
+      # nova por cima da antiga. Sem os segredos, o APK sai com uma chave de teste.
+      - name: Chave de assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sem ANDROID_KEYSTORE_BASE64: APK assinado com chave de teste (atualizar por cima não vai funcionar)."
+          fi
+      - name: Gerar APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PversionCode=${{ github.run_number }} -PversionName=${{ needs.prepare.outputs.version }}
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/AnimeNexus.apk"
+      - name: Enviar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" "$GITHUB_WORKSPACE/AnimeNexus.apk" --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish:
+    needs: [prepare, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publicar versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ needs.prepare.outputs.tag }}" --draft=false --latest --repo "$GITHUB_REPOSITORY"
