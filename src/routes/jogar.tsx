@@ -267,14 +267,15 @@ function goImmersive() {
   void el.requestFullscreen?.().then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape")).catch(() => {});
 }
 
-/** Com o menu na tela, baixa em segundo plano as artes da seleção e o código do jogo (Phaser). */
+/** Com o menu na tela, baixa em segundo plano as artes da seleção, o código do jogo (Phaser) e
+ *  todas as imagens das partidas, já decodificadas: assim o mapa abre sem esperar. */
 function useWarmUp() {
   useEffect(() => {
     const hasIdle = typeof window.requestIdleCallback === "function";
     const idle = (cb: () => void) => (hasIdle ? window.requestIdleCallback(cb, { timeout: 1500 }) : window.setTimeout(cb, 600));
     const id = idle(() => {
       preloadSelectArt();
-      void import("../game/startGame").catch(() => {});
+      void import("../game/startGame").then((m) => m.warmGameAssets()).catch(() => {});
     });
     return () => (hasIdle ? window.cancelIdleCallback(id) : window.clearTimeout(id));
   }, []);
@@ -296,12 +297,16 @@ function Game({ mode, ch, party, map, online, onResult, onAgain, onExit }: {
   /** null = partida rolando; senão: resultado e quem venceu. */
   const [end, setEnd] = useState<null | { won: boolean; winner: string }>(null);
   const [training, setTraining] = useState(false);
+  /** Progresso do carregamento (0–1) até a cena ficar pronta; null = partida já na tela. */
+  const [loading, setLoading] = useState<number | null>(0);
   useEffect(() => {
     let game: GameHandle | undefined;
     let cancelled = false;
     import("../game/startGame").then(({ startGame }) => {
       if (cancelled || !ref.current) return;
       game = startGame(ref.current, { mode, character: ch, ...(party ? { party } : {}), ...(map ? { map } : {}) }) as unknown as GameHandle;
+      game.events.on("load-progress", (p: number) => setLoading((v) => (v === null ? null : Math.max(v, p))));
+      game.events.on("match-ready", () => setLoading(null));
       game.events.on("match-end", (won: boolean, winner: string) => {
         setEnd({ won, winner });
         resultRef.current(won, winner);
@@ -320,6 +325,14 @@ function Game({ mode, ch, party, map, online, onResult, onAgain, onExit }: {
       {/* O canvas ocupa só a área segura: o HUD do Phaser não fica sob o entalhe/câmera.
           O tamanho do jogo vem de gameSizeFor (preenche a tela sem tarjas). */}
       <div ref={ref} className="safe-area-box" />
+      {loading !== null && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-[3vmin] bg-[oklch(0.17_0.06_268)]" role="status" aria-label="Carregando">
+          <span className="font-game text-[6vmin] tracking-wide text-game-gold drop-shadow-[0_0.5vmin_0_oklch(0.3_0.1_30)]">CARREGANDO</span>
+          <div className="h-[2vmin] w-[40vmin] overflow-hidden rounded-full border-[0.4vmin] border-game-gold bg-[oklch(0.12_0.04_265)]">
+            <div className="h-full bg-gradient-to-r from-[oklch(0.66_0.22_35)] to-game-gold transition-[width] duration-150" style={{ width: `${Math.round(loading * 100)}%` }} />
+          </div>
+        </div>
+      )}
       <div
         style={mode === "multi" ? { bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" } : { top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)", right: "calc(env(safe-area-inset-right, 0px) + 0.75rem)" }}
         className={mode === "multi" ? "absolute left-1/2 z-20 -translate-x-1/2" : "absolute z-20 flex gap-2"}

@@ -1,8 +1,14 @@
 import * as Phaser from 'phaser';
-import { GameScene, type GameConfig } from './scenes/GameScene';
+import { GameScene, warmupAssetList, type GameConfig } from './scenes/GameScene';
+import { uniqueUrls, warmImages } from './assetCache';
 import { gameSizeFor } from './gameSize';
 
 export { gameSizeFor, gameWidthFor } from './gameSize';
+
+/** Baixa e decodifica em segundo plano todas as imagens das partidas (chamado com o menu aberto). */
+export function warmGameAssets(): Promise<void> {
+  return warmImages(uniqueUrls(warmupAssetList()));
+}
 
 export function startGame(parent: HTMLElement, config: GameConfig): Phaser.Game {
   const game = new Phaser.Game({

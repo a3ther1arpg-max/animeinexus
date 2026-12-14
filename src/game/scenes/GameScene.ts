@@ -31,6 +31,7 @@ import { Hud } from '../ui/Hud';
 import type { CharacterId, NetMsg, PartyGame, PartyLink, Peer } from '../net';
 import { spriteSizeCorrection, worldBoundsCollision } from '../spriteGeometry';
 import { ARENA_H, ARENA_W, DEFAULT_GRAVITY, findMap, mainFloor, mapImage, resolveMap, spawnLayout, type MapDef } from '../maps';
+import { cachedImage, rememberImage, type AssetEntry } from '../assetCache';
 
 export interface GameConfig {
   mode: 'single' | 'multi';
@@ -345,6 +346,65 @@ interface DomainState {
   fx: Phaser.GameObjects.GameObject[];
 }
 
+/**
+ * Todas as imagens que uma partida usa (todos os lutadores, porque bots e oponentes podem ser
+ * qualquer um) mais a arte do mapa. O menu usa a mesma lista para aquecer o cache.
+ */
+export function gameAssetList(map?: MapDef): AssetEntry[] {
+  const out: AssetEntry[] = [];
+  const sheet = (key: string, url: string, frameWidth: number, frameHeight: number) => out.push({ kind: 'sheet', key, url, frameWidth, frameHeight });
+  const image = (key: string, url: string) => out.push({ kind: 'image', key, url });
+  for (const id of FORM_IDS) {
+    const { body, aura, shot } = FORM_SHEETS[id];
+    for (const sh of [body, aura, shot]) {
+      if (sh) sheet(sh.texture, GAME_ASSETS[sh.texture] ?? sh.file, sh.w, sh.h);
+    }
+    image(kiBallTexture(id), GAME_ASSETS[kiBallTexture(id)] ?? '');
+  }
+  for (const sh of new Map(SPRITE_OVERRIDES.map((s) => [s.texture, s])).values()) {
+    sheet(sh.texture, sh.url, OVERRIDE_ANCHOR.w, OVERRIDE_ANCHOR.h);
+  }
+  const newSheets = ['naruto_walk','naruto_run','naruto_air','naruto_combo','sage_punch','sage_combo',
+    'luffy_kick','luffy_haki_kick','luffy_gear_kick','bell','gatling','frieren_idle','frieren_walk',
+    'frieren_run','frieren_air','frieren_cast','staff_walk','staff_run','staff_air','summon'];
+  for (const key of newSheets) sheet(key, '/fighters-v2/' + key + '.webp', 256, 300);
+  image('hud_frieren', '/fighters-v2/hud.webp');
+  // frieren_mana.png: rebuilt from the new art with boots centred like frieren_idle (x≈142) and feet at y=460.
+  for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['frieren_hold', 'frieren_hold.webp']] as const) {
+    sheet(key, '/fighters-v2/' + file, 256, 512);
+  }
+  // Frieren sonolenta / desperta / cajado: folhas de 4 quadros 256x300, pés em 280.
+  for (const path of FRIEREN_STRIPS) sheet(frierenStripKey(path), '/fighters-v2/frieren/' + path + '.webp', 256, 300);
+  // Jotaro: base / rápido (K) / ultimate (G), folhas de 4 quadros 256x300, pés em 280.
+  for (const { key, url } of [...JOTARO_STRIP_PATHS, ...JOTARO_DEATH_PATHS]) sheet(key, url, 256, 300);
+  image('hud_jotaro', '/fighters-v2/jotaro/hud.webp');
+  // Itadori: tiras 256x300 (pés em 280), técnicas, efeitos, fundo do domínio e HUD.
+  for (const sh of ITADORI_SHEETS) sheet(sh.key, sh.url, sh.frameWidth, sh.frameHeight);
+  for (const img of Object.values(ITADORI_IMAGES)) image(img.key, img.url);
+  // Sung e as sombras: tiras 256x300 (o golpe de espada do Igris é 448), pés em 280.
+  for (const sh of SUNG_SHEETS) sheet(sh.key, sh.url, sh.frameWidth, sh.frameHeight);
+  image('hud_sung', '/fighters-v2/sung/hud.webp');
+  image('ki_ball_magic', '/fighters-v2/magic.webp');
+  image('ki_ball_zoltraak', '/fighters-v2/magic.webp');
+  for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
+    if (newSheets.includes(tex) || ['luffy_gear_elastic', 'luffy_haki_gatling_a', 'luffy_haki_gatling_b'].includes(tex)) continue;
+    sheet(tex, url, stripFrameWidth(tex), OVERRIDE_ANCHOR.h);
+  }
+  image('hud_naruto', SCREEN_IMAGES.hud_naruto);
+  image('hud_goku', SCREEN_IMAGES.hud_goku);
+  if (map) image('map_' + map.id, mapImage(map.id));
+  image('training', SCREEN_IMAGES.training);
+  image('hud_luffy', SCREEN_IMAGES.hud_luffy);
+  image('ki_ball_rasenshuriken', FIGHTER_STRIPS['rasenshuriken'] ?? '');
+  return out;
+}
+
+/** Lista para aquecer no menu: os lutadores. Os mapas ficam de fora (são muitos e grandes);
+ *  cada partida carrega só o seu, e ele fica guardado para a próxima vez. */
+export function warmupAssetList(): AssetEntry[] {
+  return gameAssetList();
+}
+
 export class GameScene extends Phaser.Scene {
   private cfg!: GameConfig;
   private grabbed: Target | undefined;
@@ -435,54 +495,31 @@ export class GameScene extends Phaser.Scene {
   }
 
   preload(): void {
-    for (const id of FORM_IDS) {
-      const { body, aura, shot } = FORM_SHEETS[id];
-      for (const sheet of [body, aura, shot]) {
-        if (sheet) this.load.spritesheet(sheet.texture, GAME_ASSETS[sheet.texture] ?? sheet.file, { frameWidth: sheet.w, frameHeight: sheet.h });
-      }
-      this.load.image(kiBallTexture(id), GAME_ASSETS[kiBallTexture(id)] ?? '');
-    }
-    for (const sheet of new Map(SPRITE_OVERRIDES.map((s) => [s.texture, s])).values()) {
-      this.load.spritesheet(sheet.texture, sheet.url, { frameWidth: OVERRIDE_ANCHOR.w, frameHeight: OVERRIDE_ANCHOR.h });
-    }
-    const newSheets = ['naruto_walk','naruto_run','naruto_air','naruto_combo','sage_punch','sage_combo',
-      'luffy_kick','luffy_haki_kick','luffy_gear_kick','bell','gatling','frieren_idle','frieren_walk',
-      'frieren_run','frieren_air','frieren_cast','staff_walk','staff_run','staff_air','summon'];
-    for(const key of newSheets) this.load.spritesheet(key,'/fighters-v2/'+key+'.webp',{frameWidth:256,frameHeight:300});
-    this.load.image('hud_frieren','/fighters-v2/hud.webp');
-    // frieren_mana.png: rebuilt from the new art with boots centred like frieren_idle (x≈142) and feet at y=460.
-    for (const [key, file] of [['frieren_mana', 'frieren_mana.png'], ['frieren_hold', 'frieren_hold.webp']] as const) {
-      this.load.spritesheet(key, '/fighters-v2/' + file, { frameWidth: 256, frameHeight: 512 });
-    }
-    // Frieren sonolenta / desperta / cajado: folhas de 4 quadros 256x300, pés em 280.
-    for (const path of FRIEREN_STRIPS) {
-      this.load.spritesheet(frierenStripKey(path), '/fighters-v2/frieren/' + path + '.webp', { frameWidth: 256, frameHeight: 300 });
-    }
-    // Jotaro: base / rápido (K) / ultimate (G), folhas de 4 quadros 256x300, pés em 280.
-    for (const { key, url } of [...JOTARO_STRIP_PATHS, ...JOTARO_DEATH_PATHS]) this.load.spritesheet(key, url, { frameWidth: 256, frameHeight: 300 });
-    this.load.image('hud_jotaro', '/fighters-v2/jotaro/hud.webp');
-    // Itadori: tiras 256x300 (pés em 280), técnicas, efeitos, fundo do domínio e HUD.
-    for (const sh of ITADORI_SHEETS) this.load.spritesheet(sh.key, sh.url, { frameWidth: sh.frameWidth, frameHeight: sh.frameHeight });
-    for (const img of Object.values(ITADORI_IMAGES)) this.load.image(img.key, img.url);
-    // Sung e as sombras: tiras 256x300 (o golpe de espada do Igris é 448), pés em 280.
-    for (const sh of SUNG_SHEETS) this.load.spritesheet(sh.key, sh.url, { frameWidth: sh.frameWidth, frameHeight: sh.frameHeight });
-    this.load.image('hud_sung', '/fighters-v2/sung/hud.webp');
-    this.load.image('ki_ball_magic','/fighters-v2/magic.webp');
-    this.load.image('ki_ball_zoltraak','/fighters-v2/magic.webp');
-    for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
-      if(newSheets.includes(tex) || ['luffy_gear_elastic','luffy_haki_gatling_a','luffy_haki_gatling_b'].includes(tex)) continue;
-      this.load.spritesheet(tex, url, { frameWidth: stripFrameWidth(tex), frameHeight: OVERRIDE_ANCHOR.h });
-    }
-    this.load.image('hud_naruto', SCREEN_IMAGES.hud_naruto);
-    this.load.image('hud_goku', SCREEN_IMAGES.hud_goku);
+    // Imagens já decodificadas (partida anterior ou aquecidas no menu) viram textura na hora;
+    // só o que faltar passa pelo carregador do Phaser, e depois também fica guardado.
     const map = this.cfg.mode === 'multi' ? resolveMap(this.cfg.map) : findMap(this.cfg.map);
-    if (map) this.load.image('map_' + map.id, mapImage(map.id));
-    this.load.image('training', SCREEN_IMAGES.training);
-    this.load.image('hud_luffy', SCREEN_IMAGES.hud_luffy);
-    this.load.image('ki_ball_rasenshuriken', FIGHTER_STRIPS['rasenshuriken'] ?? '');
+    const urlOf = new Map<string, string>();
+    for (const e of gameAssetList(map)) {
+      if (this.textures.exists(e.key)) continue;
+      const img = cachedImage(e.url);
+      if (img) {
+        if (e.kind === 'sheet') this.textures.addSpriteSheet(e.key, img, { frameWidth: e.frameWidth, frameHeight: e.frameHeight });
+        else this.textures.addImage(e.key, img);
+        continue;
+      }
+      urlOf.set(e.key, e.url);
+      if (e.kind === 'sheet') this.load.spritesheet(e.key, e.url, { frameWidth: e.frameWidth, frameHeight: e.frameHeight });
+      else this.load.image(e.key, e.url);
+    }
+    this.load.on(Phaser.Loader.Events.FILE_COMPLETE, (key: string) => {
+      const url = urlOf.get(key);
+      if (url && this.textures.exists(key)) rememberImage(url, this.textures.get(key).getSourceImage());
+    });
+    this.load.on(Phaser.Loader.Events.PROGRESS, (p: number) => this.game.events.emit('load-progress', p));
   }
 
   create(): void {
+    this.events.once(Phaser.Scenes.Events.CREATE, () => this.game.events.emit('match-ready'));
     const { width, height } = this.scale;
     this.gate = new FormGate(new KeyboardControls(this, this.cfg.mode === 'single'), () => this.player, {
       now: () => this.time.now,
