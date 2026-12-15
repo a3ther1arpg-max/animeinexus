@@ -85,6 +85,23 @@ function nameTag(scene: Phaser.Scene, text: string, color: string): Phaser.GameO
  * Projéteis animados (folhas de efeito): textura, animação, tamanho na tela, velocidade e dano.
  * `origin` 0 = o desenho começa na mão e vai para a frente (feixe do Zoltraak).
  */
+/** Raio do Zoltraak: alcance e tempos (cresce, fica aceso, apaga). */
+const ZOLTRAAK_BEAM = { range: 620, h: 60, growMs: 140, holdMs: 260, fadeMs: 200 };
+
+/** O raio ainda não acertou esse alvo (projétil comum: sempre). */
+function beamFresh(ball: Phaser.GameObjects.GameObject, target: unknown): boolean {
+  const hit = ball.getData('beam') as Set<unknown> | undefined;
+  return !hit || !hit.has(target);
+}
+/** Projétil comum sempre acerta; o raio que atravessa acerta cada alvo só uma vez. */
+function firstBeamHit(ball: Phaser.GameObjects.GameObject, target: unknown): boolean {
+  const hit = ball.getData('beam') as Set<unknown> | undefined;
+  if (!hit) return true;
+  if (hit.has(target)) return false;
+  hit.add(target);
+  return true;
+}
+
 const FX_SHOTS: Record<string, { tex: string; anim: string; w: number; h: number; speed: number; dmg?: number; origin?: number; ttl?: number }> = {
   manabolt: { tex: frierenFxKey('mana-bolt'), anim: 'frieren_fx:mana-bolt', w: 60, h: 44, speed: 760 },
   zoltraak: { tex: frierenFxKey('zoltraak-beam'), anim: 'frieren_fx:zoltraak-beam', w: 250, h: 52, speed: 980, origin: 0 },
@@ -1046,10 +1063,11 @@ export class GameScene extends Phaser.Scene {
     for (const ball of this.botBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
       const owner = this.bots.get(ball.getData('owner') as string);
       if (!owner) { ball.destroy(); continue; }
-      const t = this.botTargets(owner).find((tg) => Phaser.Geom.Rectangle.Overlaps(ball.getBounds(), tg.bounds()));
+      const beam = ball.getData('beam') !== undefined;
+      const t = this.botTargets(owner).find((tg) => Phaser.Geom.Rectangle.Overlaps(ball.getBounds(), tg.bounds()) && firstBeamHit(ball, tg));
       if (!t) continue;
-      t.hit(outgoingDamage(ball.getData('dmg') as number), Math.sign(ball.body?.velocity.x ?? 1), 260);
-      ball.destroy();
+      t.hit(outgoingDamage(ball.getData('dmg') as number), beam ? (ball.flipX ? -1 : 1) : Math.sign(ball.body?.velocity.x ?? 1), 260);
+      if (!beam) ball.destroy();
     }
   }
 
@@ -1505,19 +1523,22 @@ export class GameScene extends Phaser.Scene {
     for (const ball of this.kiBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
       if (frozen) continue;
       const b = ball.getBounds();
-      const t = this.targets().find((tg) => Phaser.Geom.Rectangle.Overlaps(b, tg.bounds()));
+      const t = this.targets().find((tg) => Phaser.Geom.Rectangle.Overlaps(b, tg.bounds()) && beamFresh(ball, tg));
       const hitBox = ball.getData('slash') ? Phaser.Geom.Rectangle.Inflate(Phaser.Geom.Rectangle.Clone(b), -b.width * 0.25, -b.height * 0.3) : b;
       const t2 = t && Phaser.Geom.Rectangle.Overlaps(hitBox, t.bounds()) ? t : undefined;
+      if (t2 && !firstBeamHit(ball, t2)) continue;
       if (t2) {
+        const beam = ball.getData('beam') !== undefined;
         const slash = !!ball.getData('slash');
-        this.strike(t2, ball.getData('dmg') as number, Math.sign(ball.body?.velocity.x ?? 1), slash ? 220 : 260);
+        this.strike(t2, ball.getData('dmg') as number, beam ? (ball.flipX ? -1 : 1) : Math.sign(ball.body?.velocity.x ?? 1), slash ? 220 : 260);
         this.landed();
         if (slash) this.slashFx(t2);
-        ball.destroy();
+        if (!beam) ball.destroy();
       }
     }
     // Projéteis dos outros: o dono aplica o dano; aqui só somem ao tocar alguém.
     for (const ball of this.remoteBalls.getChildren().slice() as Phaser.Physics.Arcade.Sprite[]) {
+      if (ball.getData('beam') !== undefined) continue; // o raio atravessa e apaga sozinho
       const bb = ball.getBounds();
       if ((!this.spectating && Phaser.Geom.Rectangle.Overlaps(bb, this.player.getBounds())) || [...this.bots.values()].some((b) => !b.ko && Phaser.Geom.Rectangle.Overlaps(bb, b.bounds()))) ball.destroy();
     }
@@ -1593,6 +1614,7 @@ export class GameScene extends Phaser.Scene {
       }
       const shot = group.create(x, y, fx.tex, 0) as Phaser.Physics.Arcade.Sprite;
       const k = form === 'zoltraak' || form === 'manabolt' ? Math.max(0.7, size) : 1;
+      if (form === 'zoltraak') return this.zoltraakBeam(shot, dir, k, fx.anim);
       shot.setDisplaySize(fx.w * k, fx.h * k).setFlipX(dir === -1).setDepth(6);
       if (fx.origin === 0) shot.setOrigin(dir === 1 ? 0 : 1, 0.5);
       if (this.anims.exists(fx.anim)) shot.play({ key: fx.anim, repeat: -1 });
@@ -1607,6 +1629,24 @@ export class GameScene extends Phaser.Scene {
     ball.setVelocityX(dir * KI_BALL_SPEED * (size > 1 ? 0.85 : 1));
     ball.setDepth(6);
     return ball;
+  }
+
+  /**
+   * Zoltraak: um raio de verdade. Preso ao círculo, estica até o alcance quase na hora, fica aceso
+   * um instante e apaga. Atravessa: acerta cada alvo na linha uma vez (beamHits) em vez de sumir.
+   */
+  private zoltraakBeam(shot: Phaser.Physics.Arcade.Sprite, dir: 1 | -1, k: number, anim: string): Phaser.Physics.Arcade.Sprite {
+    const h = ZOLTRAAK_BEAM.h * k;
+    shot.setOrigin(dir === 1 ? 0 : 1, 0.5).setFlipX(dir === -1).setDepth(6).setDisplaySize(24, h);
+    shot.setData('beam', new Set<unknown>()).setData('ttl', ZOLTRAAK_BEAM.growMs + ZOLTRAAK_BEAM.holdMs + ZOLTRAAK_BEAM.fadeMs);
+    shot.setVelocity(0, 0);
+    if (this.anims.exists(anim)) shot.play({ key: anim, repeat: -1 });
+    this.tweens.add({ targets: shot, displayWidth: ZOLTRAAK_BEAM.range * k, duration: ZOLTRAAK_BEAM.growMs, ease: 'Cubic.easeOut' });
+    this.tweens.add({
+      targets: shot, alpha: 0, displayHeight: h * 0.3,
+      delay: ZOLTRAAK_BEAM.growMs + ZOLTRAAK_BEAM.holdMs, duration: ZOLTRAAK_BEAM.fadeMs,
+    });
+    return shot;
   }
 
   // ── Combate: acerto, combo, pausa de impacto e energia ────────────────────────
