@@ -86,18 +86,18 @@ function nameTag(scene: Phaser.Scene, text: string, color: string): Phaser.GameO
  * `origin` 0 = o desenho começa na mão e vai para a frente (feixe do Zoltraak).
  */
 /** Raio do Zoltraak: alcance e tempos (cresce, fica aceso, apaga). */
-const ZOLTRAAK_BEAM = { range: 620, h: 60, growMs: 140, holdMs: 260, fadeMs: 200 };
+const ZOLTRAAK_BEAM = { circleMs: 290, range: 620, h: 60, growMs: 140, holdMs: 260, fadeMs: 200 };
 
 /** O raio ainda não acertou esse alvo (projétil comum: sempre). */
 function beamFresh(ball: Phaser.GameObjects.GameObject, target: unknown): boolean {
   const hit = ball.getData('beam') as Set<unknown> | undefined;
-  return !hit || !hit.has(target);
+  return !hit || ((ball as Phaser.GameObjects.Sprite).visible && !hit.has(target));
 }
 /** Projétil comum sempre acerta; o raio que atravessa acerta cada alvo só uma vez. */
 function firstBeamHit(ball: Phaser.GameObjects.GameObject, target: unknown): boolean {
   const hit = ball.getData('beam') as Set<unknown> | undefined;
   if (!hit) return true;
-  if (hit.has(target)) return false;
+  if (!(ball as Phaser.GameObjects.Sprite).visible || hit.has(target)) return false;
   hit.add(target);
   return true;
 }
@@ -1610,7 +1610,10 @@ export class GameScene extends Phaser.Scene {
       if (form === 'zoltraak' && this.anims.exists('frieren_fx:zoltraak-circle')) {
         // Círculo mágico na ponta do cajado; o feixe sai dele.
         const ring = this.add.sprite(x, y, frierenFxKey('zoltraak-circle'), 0).setDepth(6.5).setDisplaySize(46 * size, 70 * size).setFlipX(dir === -1);
-        ring.play('frieren_fx:zoltraak-circle').once('animationcomplete', () => this.tweens.add({ targets: ring, alpha: 0, duration: 200, onComplete: () => ring.destroy() }));
+        // O círculo se forma primeiro e fica parado enquanto o raio sai dele; apaga junto com o raio.
+        const z = ZOLTRAAK_BEAM;
+        ring.play('frieren_fx:zoltraak-circle');
+        this.tweens.add({ targets: ring, alpha: 0, delay: z.circleMs + z.growMs + z.holdMs, duration: z.fadeMs, onComplete: () => ring.destroy() });
       }
       const shot = group.create(x, y, fx.tex, 0) as Phaser.Physics.Arcade.Sprite;
       const k = form === 'zoltraak' || form === 'manabolt' ? Math.max(0.7, size) : 1;
@@ -1636,15 +1639,18 @@ export class GameScene extends Phaser.Scene {
    * um instante e apaga. Atravessa: acerta cada alvo na linha uma vez (beamHits) em vez de sumir.
    */
   private zoltraakBeam(shot: Phaser.Physics.Arcade.Sprite, dir: 1 | -1, k: number, anim: string): Phaser.Physics.Arcade.Sprite {
-    const h = ZOLTRAAK_BEAM.h * k;
+    const z = ZOLTRAAK_BEAM;
+    const h = z.h * k;
     shot.setOrigin(dir === 1 ? 0 : 1, 0.5).setFlipX(dir === -1).setDepth(6).setDisplaySize(24, h);
-    shot.setData('beam', new Set<unknown>()).setData('ttl', ZOLTRAAK_BEAM.growMs + ZOLTRAAK_BEAM.holdMs + ZOLTRAAK_BEAM.fadeMs);
+    // Escondido (e sem acertar) até o círculo terminar de se formar.
+    shot.setVisible(false).setData('beam', new Set<unknown>()).setData('ttl', z.circleMs + z.growMs + z.holdMs + z.fadeMs);
     shot.setVelocity(0, 0);
-    if (this.anims.exists(anim)) shot.play({ key: anim, repeat: -1 });
-    this.tweens.add({ targets: shot, displayWidth: ZOLTRAAK_BEAM.range * k, duration: ZOLTRAAK_BEAM.growMs, ease: 'Cubic.easeOut' });
-    this.tweens.add({
-      targets: shot, alpha: 0, displayHeight: h * 0.3,
-      delay: ZOLTRAAK_BEAM.growMs + ZOLTRAAK_BEAM.holdMs, duration: ZOLTRAAK_BEAM.fadeMs,
+    this.time.delayedCall(z.circleMs, () => {
+      if (!shot.active) return;
+      shot.setVisible(true);
+      if (this.anims.exists(anim)) shot.play({ key: anim, repeat: -1 });
+      this.tweens.add({ targets: shot, displayWidth: z.range * k, duration: z.growMs, ease: 'Cubic.easeOut' });
+      this.tweens.add({ targets: shot, alpha: 0, displayHeight: h * 0.3, delay: z.growMs + z.holdMs, duration: z.fadeMs });
     });
     return shot;
   }
