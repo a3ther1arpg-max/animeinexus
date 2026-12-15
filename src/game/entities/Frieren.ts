@@ -4,6 +4,7 @@ import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
 import { SCALE } from "./Player";
+import { M1_STEPS } from "../m1Combo";
 import {
   FRIEREN_CHARGE,
   FRIEREN_SLEEP_FRAMES,
@@ -27,14 +28,19 @@ export const FRIEREN_STRIPS = [
   "sleepy/air",
   "sleepy/m1a",
   "sleepy/m1b",
+  "sleepy/m1c",
+  "sleepy/shield",
   "sleepy/cast",
   "sleepy/mana",
   "awake/m1a",
   "awake/m1b",
+  "awake/m1c",
   "awake/wake",
   "staff/idle",
   "staff/m1a",
   "staff/m1b",
+  "staff/m1c",
+  "staff/zoltraak",
   "staff/cast",
   "staff/hold",
   "staff/mana",
@@ -45,27 +51,31 @@ export const FRIEREN_STRIPS = [
 ] as const;
 export const frierenStripKey = (path: string) => "frieren_" + path.replace("/", "_");
 
+/** Efeitos das magias novas: public/fighters-v2/frieren/fx/<nome>.webp. */
+export const FRIEREN_FX = ["mana-bolt", "shield", "shield-break", "zoltraak-circle", "zoltraak-beam"] as const;
+export const frierenFxKey = (name: string) => "frieren_fx_" + name;
+
+type Triple = [number, number, number];
 /**
  * Quadro (índice do Phaser, começa em 1) em que cada golpe acerta, conforme a arte:
- * M1 = dois golpes alternados (a, b); Q = magia, com o custo de mana gasto no mesmo quadro do disparo.
+ * M1 = três golpes em sequência (a, b, finalizador c); no cajado ela bate com o próprio cajado.
  */
-const STRIKE: Record<
-  FrierenForm,
-  { hit: [number, number]; reach: [number, number]; dmg: [number, number]; kb: [number, number] }
-> = {
-  sleepy: { hit: [3, 3], reach: [64, 86], dmg: [5, 9], kb: [60, 260] },
-  awake: { hit: [3, 3], reach: [70, 96], dmg: [6, 10], kb: [65, 300] },
-  staff: { hit: [3, 4], reach: [96, 118], dmg: [8, 12], kb: [80, 340] },
+const STRIKE: Record<FrierenForm, { hit: Triple; reach: Triple; dmg: Triple; kb: Triple }> = {
+  sleepy: { hit: [3, 3, 3], reach: [64, 80, 92], dmg: [5, 7, 10], kb: [60, 90, 280] },
+  awake: { hit: [3, 3, 3], reach: [70, 92, 100], dmg: [6, 8, 11], kb: [65, 90, 300] },
+  staff: { hit: [3, 3, 3], reach: [100, 110, 118], dmg: [8, 10, 13], kb: [80, 110, 340] },
 };
+/** Q da desperta (bolinha de mana) e do cajado (Zoltraak). A sonolenta liga o escudo de hexágonos. */
 const SPELL: Record<
-  FrierenForm,
-  { hit: number; cost: number; size: number; kind: string; dx: number; dy: number }
+  Exclude<FrierenForm, "sleepy">,
+  { anim: string; hit: number; cost: number; size: number; kind: string; dx: number; dy: number }
 > = {
-  sleepy: { hit: 3, cost: 15, size: 0.85, kind: "magic", dx: 34, dy: 58 },
-  awake: { hit: 5, cost: 20, size: 1, kind: "magic", dx: 32, dy: 59 },
-  // Zoltraak: o feixe sai da ponta do cajado no último quadro.
-  staff: { hit: 4, cost: 30, size: 1.5, kind: "zoltraak", dx: 40, dy: 58 },
+  awake: { anim: "frieren:cast", hit: 5, cost: 20, size: 1, kind: "manabolt", dx: 32, dy: 59 },
+  // Zoltraak: o círculo abre na ponta do cajado e o feixe sai dele.
+  staff: { anim: "staff:zoltraak", hit: 3, cost: 30, size: 1.5, kind: "zoltraak", dx: 62, dy: 62 },
 };
+/** Escudo de hexágonos: tamanho na tela e altura do centro acima dos pés. */
+const BARRIER = { w: 122, h: 124, dy: 52 };
 
 export class Frieren extends Phaser.Physics.Arcade.Sprite {
   readonly character = "frieren";
@@ -87,12 +97,18 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
   /** Escudo quebrou: fica tonto. */
   guardBreak = (ms: number) => {
     this.stun = Math.max(this.stun, ms);
+    if (this.barrier) this.dropBarrier(true);
   };
   /** Esquiva (E): sai do atordoamento para escapar do combo. */
   dodgeOut = () => {
     this.stun = 0;
   };
-  private follow = false;
+  private m1Step = 0;
+  /** Escudo de hexágonos (Q da sonolenta) ligado: segura golpes de qualquer lado e gasta o escudo. */
+  barrier = false;
+  /** Quadros desde que o escudo ligou (a cena só libera a defesa no quadro seguinte). */
+  private barrierAge = 0;
+  private barrierFx: Phaser.GameObjects.Sprite | undefined;
   get hp() {
     return this.power.hp;
   }
@@ -122,6 +138,8 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("sleepy:fall", strip("sleepy/air"), [2, 3], 6);
     make("sleepy:m1a", strip("sleepy/m1a"), four, 12);
     make("sleepy:m1b", strip("sleepy/m1b"), four, 12);
+    make("sleepy:m1c", strip("sleepy/m1c"), four, 11);
+    make("sleepy:shield", strip("sleepy/shield"), four, 10);
     make("sleepy:cast", strip("sleepy/cast"), four, 10);
     make("sleepy:charge-start", strip("sleepy/mana"), FRIEREN_CHARGE.sleepy.start, 10);
     make("sleepy:charge", strip("sleepy/mana"), FRIEREN_CHARGE.sleepy.loop, 6, -1);
@@ -135,6 +153,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("frieren:idle", "frieren_idle", all, 6, -1);
     make("frieren:m1a", strip("awake/m1a"), four, 12);
     make("frieren:m1b", strip("awake/m1b"), four, 12);
+    make("frieren:m1c", strip("awake/m1c"), four, 11);
     make("frieren:cast", "frieren_cast", all, 18);
     make("frieren:charge-start", "frieren_mana", FRIEREN_CHARGE.awake.start, 12);
     make("frieren:charge", "frieren_hold", FRIEREN_CHARGE.awake.loop, 10, -1);
@@ -153,6 +172,16 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     make("staff:death", strip("staff/death"), four, 6);
     make("staff:m1a", strip("staff/m1a"), four, 12);
     make("staff:m1b", strip("staff/m1b"), four, 11);
+    make("staff:m1c", strip("staff/m1c"), four, 10);
+    make("staff:zoltraak", strip("staff/zoltraak"), four, 9);
+    // Efeitos das magias.
+    const fx = frierenFxKey;
+    make("frieren_fx:shield-up", fx("shield"), [0, 1, 2], 14);
+    make("frieren_fx:shield", fx("shield"), [2, 3], 5, -1);
+    make("frieren_fx:shield-break", fx("shield-break"), four, 12);
+    make("frieren_fx:mana-bolt", fx("mana-bolt"), four, 14, -1);
+    make("frieren_fx:zoltraak-circle", fx("zoltraak-circle"), [0, 1, 2, 3, 3, 3], 14);
+    make("frieren_fx:zoltraak-beam", fx("zoltraak-beam"), [1, 2], 16, -1);
     make("staff:cast", strip("staff/cast"), four, 9);
     make("staff:charge-start", strip("staff/mana"), FRIEREN_CHARGE.staff.start, 10);
     make("staff:charge", strip("staff/hold"), FRIEREN_CHARGE.staff.loop, 8, -1);
@@ -180,41 +209,52 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
       .setCollideWorldBounds(true);
     (this.body as Phaser.Physics.Arcade.Body).setSize(55, 180, false).setOffset(100.5, 100);
     // The taller mana frames leave room for the aura above the same body.
+    // Folhas de mana mais altas (512) e golpes em célula larga (448): pés sempre no centro.
     this.on(Phaser.Animations.Events.ANIMATION_START, () => {
       const feet = this.frame.height === 512 ? 460 : 280;
       this.setOrigin(0.5, feet / this.frame.height);
-      (this.body as Phaser.Physics.Arcade.Body).setOffset(100.5, feet - 180);
+      (this.body as Phaser.Physics.Arcade.Body).setOffset(this.frame.width / 2 - 27.5, feet - 180);
+    });
+    const follow = () => this.barrierFx?.setPosition(this.x, this.y - BARRIER.dy);
+    scene.events.on("postupdate", follow);
+    this.once("destroy", () => {
+      scene.events.off("postupdate", follow);
+      this.barrierFx?.destroy();
     });
     this.power.restore();
     this.on("animationupdate", (_: unknown, f: Phaser.Animations.AnimationFrame) => {
       if (this.action === "spell") {
+        if (this.form === "sleepy") return;
         const s = SPELL[this.form];
         if (f.index !== s.hit) return;
         this.power.spendKi(s.cost);
         this.emit("fire", this.x + this.facing * s.dx, this.y - s.dy, this.facing, s.size, s.kind);
       } else if (this.action === "strike") {
         const s = STRIKE[this.form];
-        const i = this.follow ? 1 : 0;
+        const i = this.m1Step;
         if (f.index !== s.hit[i]) return;
-        const reach = s.reach[i];
+        const reach = s.reach[i] ?? 90;
         const rect = new Phaser.Geom.Rectangle(
           this.facing > 0 ? this.x : this.x - reach,
           this.y - 100,
           reach,
           84,
         );
-        const fx = scene.add
-          .image(rect.centerX, rect.centerY, "ki_ball_magic")
-          .setDepth(7)
-          .setFlipX(this.facing < 0);
-        scene.tweens.add({
-          targets: fx,
-          alpha: 0,
-          scale: 1.6,
-          duration: 200,
-          onComplete: () => fx.destroy(),
-        });
-        this.emit("melee", rect, s.dmg[i], this.facing, s.kb[i]);
+        // Sem cajado o golpe solta um brilho de mana; com o cajado ela bate com ele mesmo.
+        if (this.form !== "staff") {
+          const fx = scene.add
+            .image(rect.centerX, rect.centerY, "ki_ball_magic")
+            .setDepth(7)
+            .setFlipX(this.facing < 0);
+          scene.tweens.add({
+            targets: fx,
+            alpha: 0,
+            scale: 1.6,
+            duration: 200,
+            onComplete: () => fx.destroy(),
+          });
+        }
+        this.emit("melee", rect, s.dmg[i] ?? 6, this.facing, s.kb[i] ?? 65);
       }
     });
     this.on("animationcomplete", (anim: Phaser.Animations.Animation) => {
@@ -235,7 +275,43 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.scene.time.delayedCall(80, () => this.clearTint());
     return this.power.damage(dmg);
   }
+  /** Q na sonolenta: liga o escudo de hexágonos (a cena passa a defender por ela). */
+  private raiseBarrier() {
+    this.barrier = true;
+    this.barrierAge = 0;
+    this.charging = false;
+    this.setVelocityX(0).play("sleepy:shield");
+    this.barrierFx?.destroy();
+    const fx = this.scene.add
+      .sprite(this.x, this.y - BARRIER.dy, frierenFxKey("shield"), 0)
+      .setDepth(6)
+      .setDisplaySize(BARRIER.w, BARRIER.h)
+      .setAlpha(0.9);
+    if (this.scene.anims.exists("frieren_fx:shield-up")) {
+      fx.play("frieren_fx:shield-up");
+      fx.once("animationcomplete", () => fx.active && fx.play("frieren_fx:shield"));
+    }
+    this.barrierFx = fx;
+    this.emit("hint", "Escudo de hexágonos (Q de novo desliga)");
+  }
+
+  /** Desliga o escudo; `broke` = quebrou (sem escudo ou por golpe), com os cacos voando. */
+  private dropBarrier(broke: boolean) {
+    this.barrier = false;
+    const old = this.barrierFx;
+    this.barrierFx = undefined;
+    if (!old) return;
+    if (broke && this.scene.anims.exists("frieren_fx:shield-break")) {
+      const w = old.displayWidth,
+        h = old.displayHeight;
+      old.setTexture(frierenFxKey("shield-break"), 0).setDisplaySize(w * 1.1, h * 1.1);
+      old.play("frieren_fx:shield-break").once("animationcomplete", () => old.destroy());
+    } else
+      this.scene.tweens.add({ targets: old, alpha: 0, duration: 160, onComplete: () => old.destroy() });
+  }
+
   die() {
+    if (this.barrier) this.dropBarrier(false);
     this.charging = false;
     this.power.hp = 0;
     this.action = "";
@@ -260,6 +336,7 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     this.stun = 0;
     this.form = "sleepy";
     this.baseForm = "sleepy";
+    if (this.barrier) this.dropBarrier(false);
     this.setAlpha(1).setPosition(x, y).setVelocity(0, 0);
     this.play("sleepy:idle");
   }
@@ -325,6 +402,23 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
       if (this.action === "strike") steerDuringAttack(this, c, 160, 320);
       return;
     }
+    // Escudo de hexágonos ligado: parada, virando com ←/→; Q desliga. Sem escudo (barra vazia) ele some.
+    if (this.barrier) {
+      this.barrierAge++;
+      if (c.pressed("shoot") || this.form !== "sleepy") {
+        this.dropBarrier(false);
+        return;
+      }
+      if (this.barrierAge > 2 && !this.wantGuard) {
+        this.dropBarrier(true);
+        this.emit("hint", "O escudo acabou: espere recarregar");
+        return;
+      }
+      this.charging = false;
+      this.guardUp = this.barrierAge > 1;
+      guardStance(this, c, "sleepy:shield");
+      return;
+    }
     if (this.wantGuard && ground) {
       this.charging = false;
       this.guardUp = true;
@@ -344,17 +438,24 @@ export class Frieren extends Phaser.Physics.Arcade.Sprite {
     }
     const p = PREFIX[this.form];
     if (c.pressed("punch")) {
-      this.follow = c.nextHit(this.form);
+      this.m1Step = c.comboStep(this.form);
       this.action = "strike";
       this.charging = false;
-      this.setVelocityX(0).play(p + (this.follow ? ":m1b" : ":m1a"));
+      this.setVelocityX(0).play(`${p}:${M1_STEPS[this.m1Step] ?? "m1a"}`);
       return;
     }
-    if (c.pressed("shoot")) {
-      if (this.energy >= SPELL[this.form].cost) {
+    const q = c.pressed("shoot");
+    if (q && this.form === "sleepy") {
+      if (ground) {
+        this.raiseBarrier();
+        return;
+      }
+    } else if (q && this.form !== "sleepy") {
+      const s = SPELL[this.form];
+      if (this.energy >= s.cost) {
         this.action = "spell";
         this.charging = false;
-        this.setVelocityX(0).play(p + ":cast");
+        this.setVelocityX(0).play(s.anim);
         return;
       }
       this.emit("no-ki");

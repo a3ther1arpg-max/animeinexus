@@ -30,6 +30,17 @@ const GEOMETRY: Record<CharacterId, Geometry> = {
     hp: { y0: 325, y1: 374, tl: 433, tr: 2072, bl: 401, br: 2027 },
     en: { y0: 418, y1: 470, tl: 396, tr: 1975, bl: 365, br: 1934 },
   },
+  // Medidos nas artes tanjiro/hud.webp e ichigo/hud.webp (2172x724), mesmo molde do Itadori.
+  tanjiro: {
+    panelW: 2172, top: 150, fitTexture: true,
+    hp: { y0: 323, y1: 372, tl: 429, tr: 2073, bl: 399, br: 2029 },
+    en: { y0: 416, y1: 467, tl: 395, tr: 1974, bl: 365, br: 1931 },
+  },
+  ichigo: {
+    panelW: 2172, top: 150, fitTexture: true,
+    hp: { y0: 324, y1: 373, tl: 427, tr: 2073, bl: 398, br: 2029 },
+    en: { y0: 417, y1: 467, tl: 394, tr: 1974, bl: 363, br: 1932 },
+  },
   luffy: {
     panelW: 1920,
     top: 130,
@@ -54,6 +65,8 @@ const ENERGY: Partial<Record<CharacterId, { label: string; color: number }>> = {
   jotaro: { label: 'STAND', color: 0x8a5cff },
   itadori: { label: 'AMALDIÇOADA', color: 0x3aa0ff },
   sung: { label: 'MANA', color: 0x9b4dff },
+  tanjiro: { label: 'RESPIRAÇÃO', color: 0x3aa0ff },
+  ichigo: { label: 'REIATSU', color: 0x6fd0ff },
 };
 
 /** Ajusta as medidas à largura real da textura (para artes entregues em outro tamanho). */

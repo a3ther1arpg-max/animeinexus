@@ -7,8 +7,8 @@ import { OAUTH_RETURN_KEY, oauthForward } from "@/lib/oauthReturn";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro, Itadori e Sung Jinwoo" },
-      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren, Jotaro, Itadori e Sung Jinwoo. Jogue no navegador ou baixe para PC e Android." },
+      { title: "Anime Nexus — Goku, Naruto, Luffy, Frieren, Jotaro, Itadori, Sung Jinwoo, Tanjiro e Ichigo" },
+      { name: "description", content: "Luta de plataforma 2D com Goku, Naruto, Luffy, Frieren, Jotaro, Itadori, Sung Jinwoo, Tanjiro e Ichigo. Jogue no navegador ou baixe para PC e Android." },
       { property: "og:title", content: "Anime Nexus — luta de anime 2D online" },
       { property: "og:description", content: "Treino solo, 1v1 e batalha de 4 online. Jogue no navegador ou baixe para Windows e Android." },
       { property: "og:type", content: "website" },

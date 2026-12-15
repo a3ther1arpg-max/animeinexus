@@ -45,6 +45,9 @@ class FakeControls implements Controls {
   nextHit() {
     return false;
   }
+  comboStep() {
+    return 0;
+  }
   resetCombo() {}
 }
 

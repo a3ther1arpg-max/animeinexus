@@ -1,6 +1,7 @@
 import * as Phaser from "phaser";
 
 import { EXTRA_KEYS, loadKeys, type KeyAction } from "./settings";
+import { ComboChain } from "./m1Combo";
 import { consumeTouchPress, touchState, type Action } from "./touch";
 export { touchState, type Action };
 
@@ -22,6 +23,8 @@ export interface Controls {
   down(a: Action): boolean;
   pressed(a: Action): boolean;
   nextHit(form: string): boolean;
+  /** M1 de vários golpes: qual sai agora (0 = primeiro). */
+  comboStep(form: string, length?: number): number;
   resetCombo(): void;
 }
 
@@ -37,16 +40,16 @@ export class KeyboardControls implements Controls {
   private attackUntil = 0;
   /** Q apertado durante um golpe fica guardado um pouco, para sair assim que o golpe deixar. */
   private shootUntil = 0;
-  private comboUntil = 0;
-  private comboForm = "";
+  private chain = new ComboChain();
   resetCombo() {
-    this.comboUntil = this.attackUntil = this.shootUntil = 0;
+    this.attackUntil = this.shootUntil = 0;
+    this.chain.reset();
   }
   nextHit(form: string) {
-    const follow = this.comboForm === form && performance.now() < this.comboUntil;
-    this.comboForm = form;
-    this.comboUntil = follow ? 0 : performance.now() + 1050;
-    return follow;
+    return this.chain.step(form, 2) === 1;
+  }
+  comboStep(form: string, length = 3) {
+    return this.chain.step(form, length);
   }
 
   constructor(

@@ -4,8 +4,11 @@ import { GAME_ASSETS } from '../assets';
 import { FIGHTER_STRIPS, SCREEN_IMAGES } from '../fighterAssets';
 import type { FormId } from '../forms';
 import { FORM_IDS, FORM_LABEL, KI_BALL_DAMAGE, RESPAWN_FALL_DAMAGE, attackDamage } from '../forms';
-import { Player, SCALE } from '../entities/Player';
-import { FRIEREN_STRIPS, Frieren, frierenStripKey } from '../entities/Frieren';
+import { GOKU_M1_SHEETS, Player, SCALE } from '../entities/Player';
+import { FRIEREN_FX, FRIEREN_STRIPS, Frieren, frierenFxKey, frierenStripKey } from '../entities/Frieren';
+import { Ichigo, SwordFighter, Tanjiro } from '../entities/SwordFighter';
+import { swordKey, swordSheets } from '../swordRules';
+import { sheetCell } from '../gptSheetWidths';
 import { Luffy } from '../entities/Luffy';
 import { Jotaro } from '../entities/Jotaro';
 import { Itadori, type MeleeOpts } from '../entities/Itadori';
@@ -24,8 +27,9 @@ import { Dodge, dodgeLook } from '../dodge';
 import { FormGate } from '../formGate';
 import { energyBlink, isFull } from '../transformRules';
 import { pickHost, survivors, type RosterEntry } from '../lobby';
-import { Naruto } from '../entities/Naruto';
+import { NARUTO_M1_SHEETS, Naruto } from '../entities/Naruto';
 import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, stripFrameWidth } from '../spriteOverrides';
+import { LUFFY_GRAB, luffyGrabBox } from '../luffyAnimationRules';
 import { KeyboardControls, type Controls } from '../input';
 import { Hud } from '../ui/Hud';
 import type { CharacterId, NetMsg, PartyGame, PartyLink, Peer } from '../net';
@@ -42,7 +46,7 @@ export interface GameConfig {
   map?: string;
 }
 
-type Fighter = Player | Naruto | Luffy | Frieren | Jotaro | Itadori | Sung;
+type Fighter = Player | Naruto | Luffy | Frieren | Jotaro | Itadori | Sung | SwordFighter;
 interface Target {
   hp: number;
   bounds(): Phaser.Geom.Rectangle;
@@ -51,12 +55,22 @@ interface Target {
 
 /** Monta o lutador de qualquer personagem (jogador ou bot). */
 function makeFighter(scene: Phaser.Scene, ch: CharacterId, x: number, y: number, controls: Controls): Fighter {
-  const C = ch === 'sung' ? Sung : ch === 'itadori' ? Itadori : ch === 'jotaro' ? Jotaro : ch === 'frieren' ? Frieren : ch === 'naruto' ? Naruto : ch === 'luffy' ? Luffy : Player;
+  const C = ch === 'tanjiro' ? Tanjiro : ch === 'ichigo' ? Ichigo : ch === 'sung' ? Sung : ch === 'itadori' ? Itadori : ch === 'jotaro' ? Jotaro : ch === 'frieren' ? Frieren : ch === 'naruto' ? Naruto : ch === 'luffy' ? Luffy : Player;
   return new C(scene, x, y, controls);
 }
 /** Textura inicial de um lutador visto pela rede (até chegar o primeiro estado). */
 function idleTexture(ch: CharacterId): string {
+  if (ch === 'tanjiro') return swordKey('tanjiro', 'base', 'idle');
+  if (ch === 'ichigo') return swordKey('ichigo', 'shikai', 'idle');
   return ch === 'sung' ? sungKey('base', 'idle') : ch === 'frieren' ? frierenStripKey('sleepy/idle') : ch === 'jotaro' ? jotaroStripKey('base', 'idle') : ch === 'itadori' ? itadoriKey('base', 'idle') : ch === 'naruto' ? 'naruto_idle' : ch === 'luffy' ? 'luffy_idle' : 'movement_walk';
+}
+/** Escudo de hexágonos da Frieren ligado (defende de todos os lados). */
+function hasBarrier(f: Fighter): boolean {
+  return f instanceof Frieren && f.barrier;
+}
+/** O escudo segura este golpe? O normal só pela frente; o de hexágonos, de qualquer lado. */
+function guardBlocks(f: Fighter, dir: number): boolean {
+  return f.guardUp && (hasBarrier(f) || blocksFrom(f.facing, dir));
 }
 /** Retângulo de corpo de um lutador (pés no y). */
 function fighterBounds(x: number, y: number): Phaser.Geom.Rectangle {
@@ -67,8 +81,22 @@ function fighterBounds(x: number, y: number): Phaser.Geom.Rectangle {
 function nameTag(scene: Phaser.Scene, text: string, color: string): Phaser.GameObjects.Text {
   return scene.add.text(0, 0, text, { fontFamily: 'monospace', fontSize: '12px', fontStyle: 'bold', color }).setOrigin(0.5, 1).setShadow(1, 1, '#000', 2).setDepth(21);
 }
+/**
+ * Projéteis animados (folhas de efeito): textura, animação, tamanho na tela, velocidade e dano.
+ * `origin` 0 = o desenho começa na mão e vai para a frente (feixe do Zoltraak).
+ */
+const FX_SHOTS: Record<string, { tex: string; anim: string; w: number; h: number; speed: number; dmg?: number; origin?: number; ttl?: number }> = {
+  manabolt: { tex: frierenFxKey('mana-bolt'), anim: 'frieren_fx:mana-bolt', w: 60, h: 44, speed: 760 },
+  zoltraak: { tex: frierenFxKey('zoltraak-beam'), anim: 'frieren_fx:zoltraak-beam', w: 250, h: 52, speed: 980, origin: 0 },
+  getsuga: { tex: 'ichigo_fx_getsuga', anim: 'ichigo_fx:getsuga', w: 78, h: 128, speed: 640, dmg: 18 },
+  'getsuga-black': { tex: 'ichigo_fx_getsuga-black', anim: 'ichigo_fx:getsuga-black', w: 96, h: 124, speed: 700, dmg: 24 },
+};
+
 /** Dano de um projétil pelo tipo (igual para jogador e bot). */
 function ballDamage(form: string, size: number): number {
+  const fx = FX_SHOTS[form];
+  if (fx?.dmg) return fx.dmg;
+  if (form === 'manabolt') return Math.round(size * 14);
   return form === 'dismantle' ? SLASH.dmg : form === 'magic' ? Math.round(size * 14) : form === 'zoltraak' ? Math.round(size * 16) : form === 'rasenshuriken' ? 24 : attackDamage(KI_BALL_DAMAGE * size, form as FormId);
 }
 
@@ -226,6 +254,8 @@ class BotFighter implements Target {
   ko = false;
   invulnerable = 0;
   held = false;
+  /** Quem este bot (Luffy) está segurando no Sino. */
+  grabbing: Target | undefined = undefined;
   /** Dentro de um domínio até esta hora (fica preso no domo, não na arena). */
   domainUntil = 0;
   /** Onde estava antes de ser puxado (volta para cá quando o domínio acaba). */
@@ -317,6 +347,38 @@ class Squad {
 
 /** Sombra (daqui ou de outro aparelho): não vira alvo da IA dos bots nem das outras sombras. */
 const isShadow = (t: Target) => t instanceof Shadow || t instanceof RemoteShadow;
+/** Quem dá para agarrar agora (bot esquivando ou transformando escapa). */
+function grabbable(t: Target): boolean {
+  if (t.hp <= 0) return false;
+  if (t instanceof BotFighter) return !t.held && !t.ko && !t.invulnerable && !t.dodge.on && !t.f.transforming;
+  return true;
+}
+/** O alvo mais perto dentro da área do agarrão do Luffy. */
+function nearestInGrab(x: number, y: number, facing: number, list: Target[]): Target | undefined {
+  const b = luffyGrabBox(x, y, facing);
+  const area = new Phaser.Geom.Rectangle(b.x, b.y, b.w, b.h);
+  let best: Target | undefined;
+  let bestD = Infinity;
+  for (const t of list) {
+    const r = t.bounds();
+    if (!Phaser.Geom.Rectangle.Overlaps(area, r)) continue;
+    const d = Math.abs(r.centerX - x);
+    if (d < bestD) { bestD = d; best = t; }
+  }
+  return best;
+}
+/** Segura um alvo local (boneco ou bot) parado na frente de quem agarrou, sem escudo. */
+function holdLocal(t: Target, x: number, y: number): void {
+  if (!(t instanceof Dummy || t instanceof BotFighter)) return;
+  if (t instanceof BotFighter) { t.held = true; t.f.guardUp = false; t.f.wantGuard = false; }
+  t.sprite.disableBody(false, false);
+  t.sprite.setPosition(x, y);
+}
+function dropLocal(t: Target): void {
+  if (!(t instanceof Dummy || t instanceof BotFighter)) return;
+  if (t instanceof BotFighter) t.held = false;
+  t.sprite.enableBody(true, t.sprite.x, t.sprite.y, true, true);
+}
 
 const SINGLE_HINTS: Record<CharacterId, string> = {
   naruto: 'Rasengan/Rasenshuriken · K Sábio · G 1 cauda',
@@ -326,11 +388,14 @@ const SINGLE_HINTS: Record<CharacterId, string> = {
   goku: 'ki (segure) · G SSJ · K Kaioken',
   itadori: 'Punho Divergente / Kokusen (Q de novo no impacto) / Domínio · K Shibuya · S descer',
   sung: 'invocar sombras (Q de novo dispensa) · K Monarca Incompleto · G Monarca',
+  tanjiro: "Roda d'Água / Sol Ardente (K) / Garras (G) · K Hinokami · G Demônio",
+  ichigo: 'Getsuga Tenshō / Corte Relâmpago (K) / Getsuga Negro (G) · K Bankai · G Hollow',
 };
 const FORM_TEXT: Record<string, string> = {
   staff: 'CAJADO', sleepy: 'SONOLENTA', awake: 'DESPERTA', sage: 'MODO SÁBIO', kyubi: '1 CAUDA',
   haki: 'HAKI', gear: 'GEAR SECOND', quick: 'STAR PLATINUM', ultimate: 'STAR PLATINUM · ULTIMATE',
   shibuya: 'SHIBUYA', sukuna: 'RYOMEN SUKUNA', incompleto: 'MONARCA INCOMPLETO', monarca: 'MONARCA DAS SOMBRAS',
+  hinokami: 'HINOKAMI KAGURA', demon: 'TANJIRO DEMÔNIO', bankai: 'BANKAI · TENSA ZANGETSU', hollow: 'MÁSCARA HOLLOW',
 };
 const SHADOW_NAME: Record<ShadowKind, string> = { soldado: 'SOLDADOS', igris: 'IGRIS', beru: 'BERU' };
 const BLUE = 0x3aa0ff;
@@ -364,6 +429,9 @@ export function gameAssetList(map?: MapDef): AssetEntry[] {
   for (const sh of new Map(SPRITE_OVERRIDES.map((s) => [s.texture, s])).values()) {
     sheet(sh.texture, sh.url, OVERRIDE_ANCHOR.w, OVERRIDE_ANCHOR.h);
   }
+  // M1 de 3 golpes do Goku e do Naruto (folhas novas; algumas com célula larga).
+  for (const s of GOKU_M1_SHEETS) sheet(s.key, s.url, s.w, s.h);
+  for (const s of NARUTO_M1_SHEETS) sheet(s.key, s.url, s.w, s.h);
   const newSheets = ['naruto_walk','naruto_run','naruto_air','naruto_combo','sage_punch','sage_combo',
     'luffy_kick','luffy_haki_kick','luffy_gear_kick','bell','gatling','frieren_idle','frieren_walk',
     'frieren_run','frieren_air','frieren_cast','staff_walk','staff_run','staff_air','summon'];
@@ -374,9 +442,17 @@ export function gameAssetList(map?: MapDef): AssetEntry[] {
     sheet(key, '/fighters-v2/' + file, 256, 512);
   }
   // Frieren sonolenta / desperta / cajado: folhas de 4 quadros 256x300, pés em 280.
-  for (const path of FRIEREN_STRIPS) sheet(frierenStripKey(path), '/fighters-v2/frieren/' + path + '.webp', 256, 300);
-  // Jotaro: base / rápido (K) / ultimate (G), folhas de 4 quadros 256x300, pés em 280.
-  for (const { key, url } of [...JOTARO_STRIP_PATHS, ...JOTARO_DEATH_PATHS]) sheet(key, url, 256, 300);
+  // (Os golpes largos têm célula de 448: sheetCell diz o tamanho de cada folha.)
+  for (const path of FRIEREN_STRIPS) {
+    const url = '/fighters-v2/frieren/' + path + '.webp';
+    sheet(frierenStripKey(path), url, ...sheetCell(url));
+  }
+  for (const name of FRIEREN_FX) {
+    const url = '/fighters-v2/frieren/fx/' + name + '.webp';
+    sheet(frierenFxKey(name), url, ...sheetCell(url));
+  }
+  // Jotaro: base / rápido (K) / ultimate (G), folhas de 4 quadros, pés em 280.
+  for (const { key, url } of [...JOTARO_STRIP_PATHS, ...JOTARO_DEATH_PATHS]) sheet(key, url, ...sheetCell(url));
   image('hud_jotaro', '/fighters-v2/jotaro/hud.webp');
   // Itadori: tiras 256x300 (pés em 280), técnicas, efeitos, fundo do domínio e HUD.
   for (const sh of ITADORI_SHEETS) sheet(sh.key, sh.url, sh.frameWidth, sh.frameHeight);
@@ -384,6 +460,11 @@ export function gameAssetList(map?: MapDef): AssetEntry[] {
   // Sung e as sombras: tiras 256x300 (o golpe de espada do Igris é 448), pés em 280.
   for (const sh of SUNG_SHEETS) sheet(sh.key, sh.url, sh.frameWidth, sh.frameHeight);
   image('hud_sung', '/fighters-v2/sung/hud.webp');
+  // Tanjiro e Ichigo: 3 formas, transformações e efeitos.
+  for (const ch of ['tanjiro', 'ichigo'] as const) {
+    for (const sh of swordSheets(ch)) sheet(sh.key, sh.url, sh.frameWidth, sh.frameHeight);
+    image('hud_' + ch, `/fighters-v2/${ch}/hud.webp`);
+  }
   image('ki_ball_magic', '/fighters-v2/magic.webp');
   image('ki_ball_zoltraak', '/fighters-v2/magic.webp');
   for (const [tex, url] of Object.entries(FIGHTER_STRIPS)) {
@@ -535,6 +616,8 @@ export class GameScene extends Phaser.Scene {
     Jotaro.createAnimations(this);
     Itadori.createAnimations(this);
     Sung.createAnimations(this);
+    Tanjiro.createAnimations(this);
+    Ichigo.createAnimations(this);
     this.makeDummyTexture();
 
     this.map = this.cfg.mode === 'multi' ? resolveMap(this.cfg.map) : findMap(this.cfg.map);
@@ -563,7 +646,7 @@ export class GameScene extends Phaser.Scene {
       this.cfg.party?.link.send({ t: 'ball', x, y, dir, size, form });
     });
     this.player.on('grab',()=>this.grab());
-    this.player.on('headbutt',()=>this.releaseGrab(18));
+    this.player.on('headbutt',()=>this.releaseGrab(LUFFY_GRAB.damage));
     this.player.on('melee', (rect: Phaser.Geom.Rectangle, dmg: number, dir: number, knockback = 260, opts: MeleeOpts = {}) =>
       this.landMelee(rect, dmg, dir, knockback, opts));
     if (this.player instanceof Itadori) {
@@ -740,6 +823,8 @@ export class GameScene extends Phaser.Scene {
       // Só o Itadori ganha energia acertando (energia amaldiçoada); os outros carregam com C.
       if (hits && f instanceof Itadori) f.onLandHit(opts);
     });
+    f.on('grab', () => this.botGrab(bot));
+    f.on('headbutt', () => this.botRelease(bot, LUFFY_GRAB.damage));
     f.on('fire', (x: number, y: number, dir: 1 | -1, size: number, form: string) => {
       this.spawnKiBall(this.botBalls, x, y, dir, size, form).setData('owner', bot.id).setData('dmg', ballDamage(form, size));
       this.cfg.party?.link.send({ t: 'ball', id: bot.id, x, y, dir, size, form });
@@ -792,7 +877,9 @@ export class GameScene extends Phaser.Scene {
   private damageBot(bot: BotFighter, dmg: number, dir: number, kb: number): void {
     // Transformando: invencível até a animação acabar.
     if (bot.ko || bot.invulnerable > 0 || this.ended || bot.dodge.on || bot.f.transforming) return;
-    if (bot.f.guardUp && blocksFrom(bot.f.facing, dir)) {
+    // Apanhou segurando alguém no Sino: solta (sem cabeçada).
+    if (bot.grabbing) this.botRelease(bot);
+    if (guardBlocks(bot.f, dir)) {
       this.blockHit(bot.f, bot.guard, dmg, dir);
       return;
     }
@@ -854,13 +941,15 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(0x000000, 0.5).fillRect(r.centerX - 22, r.bottom + 6, 44, 5);
       g.fillStyle(0xd9c9ff, 0.95).fillRect(r.centerX - 22, r.bottom + 6, 44 * this.dodge.charge, 5);
     }
-    if (this.player.guardUp && this.player.visible) draw(this.player.x, this.player.y, this.player.facing, this.guard.pct);
-    for (const b of this.bots.values()) if (b.f.guardUp && !b.ko) draw(b.f.x, b.f.y, b.f.facing, b.guard.pct);
+    // O escudo de hexágonos da Frieren tem desenho próprio (efeito em volta dela).
+    if (this.player.guardUp && this.player.visible && !hasBarrier(this.player)) draw(this.player.x, this.player.y, this.player.facing, this.guard.pct);
+    for (const b of this.bots.values()) if (b.f.guardUp && !b.ko && !hasBarrier(b.f)) draw(b.f.x, b.f.y, b.f.facing, b.guard.pct);
     for (const r of this.remotes.values()) if (r.guard !== undefined && r.sprite.visible) draw(r.sprite.x, r.sprite.y, r.sprite.flipX ? -1 : 1, r.guard);
   }
 
   private knockOutBot(bot: BotFighter): void {
     if (bot.ko || this.ended) return;
+    if (bot.grabbing) this.botRelease(bot);
     const f = bot.f;
     if (f instanceof Itadori && f.cheatDeath()) {
       const at = this.spawnFor(bot.id);
@@ -934,13 +1023,13 @@ export class GameScene extends Phaser.Scene {
         x: f.x, y: f.y, vy: b.velocity.y, ground, energy: f.energy, airLeft: bot.air.left,
         ch: bot.ch, form: f.form, tier: f.formTier, chargeUpgrade: f.chargeUpgrade, hp: f.hp, maxHp: f.power.maxHp, guard: bot.guard.ready ? bot.guard.pct : 0,
         hurtMs: this.time.now - bot.lastHitAt, dodgeReady: bot.dodge.ready, ...(f instanceof Itadori ? { divergent: f.divergent } : {}),
-        maxEnergy: f.power.maxKi, ...(f instanceof Sung ? { squad: !!f.squad } : {}),
+        maxEnergy: f.power.maxKi, ...(f instanceof Sung ? { squad: !!f.squad } : {}), ...(f instanceof Frieren ? { barrier: f.barrier } : {}),
       },
         foes, { x0: floor.x0, x1: floor.x1, floorY: floor.y, onPlatform: this.onPlatform(f) });
       bot.gate.update();
       if (bot.controls.pressed('dodge') && bot.domainUntil <= this.time.now && bot.dodge.start()) this.startDodge(f);
       this.tryDrop(f, bot.controls);
-      f.wantGuard = bot.controls.down('block') && bot.domainUntil <= this.time.now && (bot.guard.ready || (f.guardUp && bot.guard.broken <= 0 && bot.guard.hp > 0));
+      f.wantGuard = (bot.controls.down('block') || hasBarrier(f)) && bot.domainUntil <= this.time.now && (bot.guard.ready || (f.guardUp && bot.guard.broken <= 0 && bot.guard.hp > 0));
       f.update(delta);
       bot.guard.tick(delta, f.guardUp);
       this.airControl(f, bot.controls, bot.air);
@@ -993,21 +1082,20 @@ export class GameScene extends Phaser.Scene {
     this.endMatch(left[0] === this.myId, winner?.name ?? '');
   }
 
+  /** Sino do Luffy (Gear): os braços de borracha pegam o mais perto à frente, até LUFFY_GRAB.reach. */
   private grab() {
+    if(this.grabbed || this.ended || this.heldMs) return;
     const {x,y,facing} = this.player;
-    const area = new Phaser.Geom.Rectangle(facing>0?x:x-85,y-92,85,83);
-    const target = this.targets().find(t=>t.hp>0 && !isShadow(t) && Phaser.Geom.Rectangle.Overlaps(area,t.bounds()));
-    if(!target || this.ended || this.heldMs) return;
+    const target = nearestInGrab(x,y,facing,this.targets().filter(t=>!isShadow(t) && grabbable(t)));
+    if(!target) return;
+    if(target instanceof BotFighter && target.grabbing) this.botRelease(target);
     this.grabbed=target;
-    const tx=x+facing*44;
+    const tx=x+facing*LUFFY_GRAB.holdDx;
     if(target instanceof Remote) this.cfg.party?.link.send({t:'grab',to:target.id,x:tx,y});
-    else if(target instanceof Dummy || target instanceof BotFighter){
-      if(target instanceof BotFighter) target.held=true;
-      target.sprite.disableBody(false,false);
-      target.sprite.setPosition(tx,y);
-    }
+    else holdLocal(target,tx,y);
   }
 
+  /** Cabeçada (ou soltou): o preso cai e, com dano, leva a cabeçada sem poder defender. */
   private releaseGrab(damage=0) {
     const t=this.grabbed;
     this.grabbed=undefined;
@@ -1015,10 +1103,50 @@ export class GameScene extends Phaser.Scene {
     const dir=this.player.facing;
     if(t instanceof Remote) this.cfg.party?.link.send({t:'release',to:t.id,damage,dir});
     else if(t instanceof Dummy || t instanceof BotFighter){
-      if(t instanceof BotFighter) t.held=false;
-      t.sprite.enableBody(true,t.sprite.x,t.sprite.y,true,true);
-      if(damage)this.strike(t,damage,dir,420);
+      dropLocal(t);
+      if(damage)this.strike(t,damage,dir,LUFFY_GRAB.knockback,true);
     }
+  }
+
+  /** O Sino de um bot Luffy: pega o mais perto à frente (eu, outro bot ou alguém da rede). */
+  private botGrab(bot: BotFighter) {
+    if(bot.grabbing || bot.ko || this.ended) return;
+    const f=bot.f;
+    const target = nearestInGrab(f.x,f.y,f.facing,this.botTargets(bot).filter(t=>!isShadow(t) && grabbable(t)));
+    if(!target) return;
+    const tx=f.x+f.facing*LUFFY_GRAB.holdDx;
+    if(target===this.selfTarget){
+      if(this.ko || this.invulnerable || this.dodge.on || this.player.transforming || this.heldMs) return;
+      this.holdPlayer(tx,f.y);
+    } else if(target instanceof Remote) this.cfg.party?.link.send({t:'grab',to:target.id,x:tx,y:f.y});
+    else if(target instanceof BotFighter) holdLocal(target,tx,f.y);
+    else return;
+    bot.grabbing=target;
+  }
+
+  private botRelease(bot: BotFighter, damage=0) {
+    const t=bot.grabbing;
+    bot.grabbing=undefined;
+    if(!t)return;
+    const dir=bot.f.facing;
+    if(t===this.selfTarget){
+      if(!this.heldMs)return;
+      this.freePlayer();
+      if(damage){ this.player.guardUp=false; this.damagePlayer(outgoingDamage(damage),dir,LUFFY_GRAB.knockback); }
+    } else if(t instanceof Remote) this.cfg.party?.link.send({t:'release',to:t.id,damage:outgoingDamage(damage),dir});
+    else if(t instanceof BotFighter){
+      dropLocal(t);
+      if(damage && !t.ko) t.hit(outgoingDamage(damage),dir,LUFFY_GRAB.knockback);
+    }
+  }
+
+  /** Eu preso no Sino de alguém: parado, sem escudo, até a cabeçada (ou o tempo acabar). */
+  private holdPlayer(x: number, y: number) {
+    this.heldMs=LUFFY_GRAB.maxHoldMs;
+    this.player.guardUp=false;
+    this.player.disableBody(false,false);
+    this.player.setPosition(x,y);
+    this.player.anims.pause();
   }
 
   private freePlayer() {
@@ -1045,13 +1173,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if(m.t==='grab' && !this.ko && !this.ended && !this.invulnerable && !this.grabbed && !this.dodge.on && !this.player.transforming){
-      this.heldMs=1300;
-      this.player.disableBody(false,false);
-      this.player.setPosition(m.x,m.y);
-      this.player.anims.pause();
+      this.holdPlayer(m.x,m.y);
     }else if(m.t==='release' && this.heldMs){
       this.freePlayer();
-      if(m.damage)this.damagePlayer(m.damage,m.dir,420);
+      // a cabeçada não é defendida: o escudo cai junto com o agarrão
+      if(m.damage){ this.player.guardUp=false; this.damagePlayer(m.damage,m.dir,LUFFY_GRAB.knockback); }
     }
     if (m.t === 's') {
       const id = m.id ?? from;
@@ -1095,7 +1221,7 @@ export class GameScene extends Phaser.Scene {
 
   private damagePlayer(dmg: number, dir: number, knockback = 260): void {
     if (this.ko || this.ended || this.invulnerable > 0 || this.dodge.on || this.player.transforming) return;
-    if (this.player.guardUp && blocksFrom(this.player.facing, dir)) {
+    if (guardBlocks(this.player, dir)) {
       if (this.blockHit(this.player, this.guard, dmg, dir)) this.showHint('Seu escudo quebrou!');
       return;
     }
@@ -1346,7 +1472,7 @@ export class GameScene extends Phaser.Scene {
     if (!frozen && !this.heldMs && !this.ko && !this.ended) this.tryDrop();
     // F: defesa. Não vale dentro do domínio de outro (acerto garantido).
     const victimOfDomain = !!this.domain && !this.domain.caster;
-    const holdingGuard = this.controls.down('block') && !victimOfDomain && !this.ko && !this.ended;
+    const holdingGuard = (this.controls.down('block') || hasBarrier(this.player)) && !victimOfDomain && !this.ko && !this.ended;
     this.player.wantGuard = holdingGuard && (this.guard.ready || (this.player.guardUp && this.guard.broken <= 0 && this.guard.hp > 0));
     if (this.controls.pressed('block') && this.guard.broken > 0) this.showHint('Escudo quebrado: ' + Math.ceil(this.guard.broken / 1000) + 's');
     if (!frozen && !this.heldMs && !this.spectating && (!this.ended || this.ko)) {
@@ -1457,9 +1583,25 @@ export class GameScene extends Phaser.Scene {
       cut.setVelocityX(dir * SLASH.speed).setFlipX(dir === -1).setDepth(6);
       return cut;
     }
+    // Projéteis com folha de efeito própria (bolinha de mana, Zoltraak, Getsuga).
+    const fx = FX_SHOTS[form];
+    if (fx && this.textures.exists(fx.tex)) {
+      if (form === 'zoltraak' && this.anims.exists('frieren_fx:zoltraak-circle')) {
+        // Círculo mágico na ponta do cajado; o feixe sai dele.
+        const ring = this.add.sprite(x, y, frierenFxKey('zoltraak-circle'), 0).setDepth(6.5).setDisplaySize(46 * size, 70 * size).setFlipX(dir === -1);
+        ring.play('frieren_fx:zoltraak-circle').once('animationcomplete', () => this.tweens.add({ targets: ring, alpha: 0, duration: 200, onComplete: () => ring.destroy() }));
+      }
+      const shot = group.create(x, y, fx.tex, 0) as Phaser.Physics.Arcade.Sprite;
+      const k = form === 'zoltraak' || form === 'manabolt' ? Math.max(0.7, size) : 1;
+      shot.setDisplaySize(fx.w * k, fx.h * k).setFlipX(dir === -1).setDepth(6);
+      if (fx.origin === 0) shot.setOrigin(dir === 1 ? 0 : 1, 0.5);
+      if (this.anims.exists(fx.anim)) shot.play({ key: fx.anim, repeat: -1 });
+      shot.setVelocityX(dir * fx.speed);
+      return shot;
+    }
     const ball = group.create(x, y, kiBallTexture(form)) as Phaser.Physics.Arcade.Sprite;
     ball.setScale(SCALE * size);
-    // Zoltraak: feixe esticado e lilás (mesma arte da magia, local e online).
+    // Zoltraak antigo (sem a folha nova): feixe esticado e lilás.
     if (form === 'zoltraak') ball.setScale(SCALE * size * 1.8, SCALE * size * 0.6).setTint(0xd9c8ff);
     ball.setFlipX(dir === -1);
     ball.setVelocityX(dir * KI_BALL_SPEED * (size > 1 ? 0.85 : 1));

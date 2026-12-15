@@ -17,13 +17,13 @@ import {
 } from "../game/jotaroRules";
 
 describe("Jotaro: folhas e formas", () => {
-  it("carrega as 8 animações das 3 formas na pasta jotaro", () => {
-    expect(JOTARO_STRIP_PATHS).toHaveLength(24);
+  it("carrega as 9 animações das 3 formas na pasta jotaro", () => {
+    expect(JOTARO_STRIP_PATHS).toHaveLength(27);
     expect(JOTARO_STRIP_PATHS).toContainEqual({
       key: "jotaro_quick_special",
       url: "/fighters-v2/jotaro/quick/special.webp",
     });
-    expect(JOTARO_ANIMS).toEqual(["idle", "walk", "run", "air", "m1a", "m1b", "special", "charge"]);
+    expect(JOTARO_ANIMS).toEqual(["idle", "walk", "run", "air", "m1a", "m1b", "m1c", "special", "charge"]);
   });
 
   it("K alterna base ↔ rápido e G alterna ↔ ultimate", () => {

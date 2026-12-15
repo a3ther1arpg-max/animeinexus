@@ -104,6 +104,10 @@ export class FormGate implements Controls {
     return this.inner.nextHit(form);
   }
 
+  comboStep(form: string, length?: number): number {
+    return this.inner.comboStep(form, length);
+  }
+
   resetCombo(): void {
     this.inner.resetCombo();
   }

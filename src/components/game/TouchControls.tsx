@@ -35,6 +35,8 @@ const TRANSFORM_LABELS: Record<CharacterId, [string, string]> = {
   luffy: ["Haki", "Gear Second"],
   itadori: ["Shibuya", "Sukuna (ao cair com 100%)"],
   sung: ["Monarca Incompleto", "Monarca das Sombras"],
+  tanjiro: ["Hinokami Kagura", "Tanjiro Demônio"],
+  ichigo: ["Bankai", "Máscara Hollow"],
 };
 
 /** Layout salvo no editor (Configurações > HUD CELULAR); acompanha mudanças feitas em outra aba. */

@@ -3,6 +3,7 @@ import type { Tier } from "../transformRules";
 import * as Phaser from "phaser";
 import { PowerState } from "../forms";
 import type { Controls } from "../input";
+import { M1_STEPS } from "../m1Combo";
 import {
   Cooldown,
   JOTARO_ANIMS,
@@ -48,7 +49,7 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
   dodgeOut = () => {
     this.stun = 0;
   };
-  private follow = false;
+  private m1Step = 0;
   private readonly theWorld = new Cooldown();
   get hp() {
     return this.power.hp;
@@ -79,6 +80,7 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
       make(p + ":fall", strip(f, "air", [2, 3]), 7);
       make(p + ":m1a", strip(f, "m1a", four), 13);
       make(p + ":m1b", strip(f, "m1b", four), 12);
+      make(p + ":m1c", strip(f, "m1c", four), 11);
       if (scene.textures.exists(jotaroDeathKey(f)))
         make(
           p + ":death",
@@ -123,6 +125,10 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     this.on("animationupdate", (_: unknown, f: Phaser.Animations.AnimationFrame) =>
       this.onFrame(f.index),
     );
+    // Golpes em célula larga (448): a caixa de colisão continua embaixo dos pés (centro da célula).
+    this.on("animationstart", () =>
+      (this.body as Phaser.Physics.Arcade.Body | null)?.setOffset(this.frame.width / 2 - 27.5, JOTARO_FEET_Y - 180),
+    );
     this.on("animationcomplete", () => {
       if (this.action === "transform") this.form = this.nextForm;
       if (this.action === "dash") this.setVelocityX(0);
@@ -138,9 +144,9 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
   private onFrame(index: number) {
     if (this.action === "strike") {
       const s = JOTARO_STRIKE[this.form];
-      const i = this.follow ? 1 : 0;
+      const i = this.m1Step;
       if (index === s.hit[i]) {
-        this.hitBox(s.reach[i], s.dmg[i], s.kb[i]);
+        this.hitBox(s.reach[i] ?? 84, s.dmg[i] ?? 6, s.kb[i] ?? 70);
         this.strikeLanded = true;
       }
     } else if (this.action === "dash") {
@@ -306,11 +312,11 @@ export class Jotaro extends Phaser.Physics.Arcade.Sprite {
     if (ground && c.pressed("ssj") && this.transform("G")) return;
     const p = this.prefix;
     if (c.pressed("punch")) {
-      this.follow = c.nextHit("jotaro_" + this.form);
+      this.m1Step = c.comboStep("jotaro_" + this.form);
       this.action = "strike";
       this.strikeLanded = false;
       this.charging = false;
-      this.setVelocityX(0).play(p + (this.follow ? ":m1b" : ":m1a"));
+      this.setVelocityX(0).play(`${p}:${M1_STEPS[this.m1Step] ?? "m1a"}`);
       return;
     }
     if (c.pressed("shoot") && this.special()) return;

@@ -11,6 +11,7 @@ import {
   LUFFY_CHARGE_TEXTURES,
   LUFFY_GEAR_SPECIAL_A_FRAMES,
   LUFFY_GEAR_SPECIAL_B_FRAMES,
+  LUFFY_GRAB_FRAMES,
   LUFFY_HEADBUTT_FRAME,
   LUFFY_PUNCH_HIT_FRAME,
   type LuffyForm,
@@ -126,7 +127,7 @@ export class Luffy extends Phaser.Physics.Arcade.Sprite {
         if (this.action === "punch" && frame.index === LUFFY_PUNCH_HIT_FRAME[this.form])
           this.attack("punch");
         if (this.action === "kick" && frame.index === 8) this.attack("kick");
-        if (this.action === "special-a" && this.form === "gear" && frame.index === 4)
+        if (this.action === "special-a" && this.form === "gear" && LUFFY_GRAB_FRAMES.includes(frame.index))
           this.emit("grab");
         if (this.action === "special-b") {
           if (this.form === "haki" && frame.index >= 2 && frame.index <= 7) this.attack("gatling");

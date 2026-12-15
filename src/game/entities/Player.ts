@@ -6,6 +6,8 @@ import { OVERRIDE_ANCHOR, SPRITE_OVERRIDES, shouldMirrorMovement } from '../spri
 import type { Controls } from '../input';
 import { FIGHTER_STRIPS } from '../fighterAssets';
 import { spriteSizeCorrection } from '../spriteGeometry';
+import { sheetCell } from '../gptSheetWidths';
+import { M1_FPS, M1_HIT_FRAME, M1_STEPS, m1Hit } from '../m1Combo';
 import {
   AIR_FRAMES,
   PUNCH_DAMAGE,
@@ -57,6 +59,16 @@ for (const id of FORM_IDS) {
 }
 for (const sheet of SPRITE_OVERRIDES) ANCHORS[sheet.texture] = OVERRIDE_ANCHOR;
 for (const tex of Object.keys(FIGHTER_STRIPS)) ANCHORS[tex] = OVERRIDE_ANCHOR;
+/** M1 de 3 golpes (public/fighters-v2/goku/<forma>/m1a..c.webp): pés no centro da célula. */
+export const gokuM1Key = (form: FormId, step: number) => `goku_${form}_${M1_STEPS[step] ?? "m1a"}`;
+export const GOKU_M1_SHEETS = FORM_IDS.flatMap((form) =>
+  M1_STEPS.map((anim, step) => {
+    const url = `/fighters-v2/goku/${form}/${anim}.webp`;
+    const [w, h] = sheetCell(url);
+    return { key: gokuM1Key(form, step), url, w, h };
+  }),
+);
+for (const s of GOKU_M1_SHEETS) ANCHORS[s.key] = { w: s.w, h: s.h, feetY: 280, ax: s.w / 2 };
 export { ANCHORS };
 
 const PUNCH_HIT_FRAME = 4;
@@ -67,6 +79,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   facing: Facing = 1;
   private punching = false;
   private follow = false;
+  /** Golpe do M1 em andamento (0 soco, 1 chute, 2 finalizador). */
+  private m1Step = 0;
   private dead = false;
   private stun = 0;
 
@@ -181,6 +195,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       make(`${id}:shot-big`, shot.texture, [hold.at(-1), sm[1], sm[2]], SHOT_FPS, 0);
     }
     for (const id of FORM_IDS) make(`${id}:punch`, `goku_punch_${id}`, [0, 1, 2, 3, 4, 5, 6, 7], 18, 0);
+    for (const id of FORM_IDS)
+      M1_STEPS.forEach((anim, step) => {
+        if (scene.textures.exists(gokuM1Key(id, step))) make(`${id}:${anim}`, gokuM1Key(id, step), [0, 1, 2, 3], M1_FPS[step] ?? 12, 0);
+      });
     for (const sheet of SPRITE_OVERRIDES) {
       for (const key of sheet.keys) {
         scene.anims.remove(key);
@@ -212,11 +230,18 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
           const rect = new Phaser.Geom.Rectangle(this.facing === 1 ? this.x : this.x - reach, this.y - 90, reach, 60);
           this.emit('melee', rect, attackDamage(this.follow ? 9 : PUNCH_DAMAGE, this.visualForm), this.facing, this.follow ? 260 : 65);
         }
+        if (this.punching && /:m1[abc]$/.test(anim.key) && frame.index === M1_HIT_FRAME) {
+          // Soco, chute alto e finalizador: o chute alcança um pouco mais.
+          const reach = [95, 104, 100][this.m1Step] ?? 95;
+          const { dmg, kb } = m1Hit(PUNCH_DAMAGE, this.m1Step);
+          const rect = new Phaser.Geom.Rectangle(this.facing === 1 ? this.x : this.x - reach, this.y - 95, reach, 70);
+          this.emit('melee', rect, attackDamage(dmg, this.visualForm), this.facing, kb);
+        }
       },
     );
     this.on(Phaser.Animations.Events.ANIMATION_COMPLETE, (anim: Phaser.Animations.Animation) => {
       if (anim.key.endsWith(':shot-small') || anim.key.endsWith(':shot-big')) this.shotState = 'idle';
-      if (anim.key.endsWith(':punch')) this.punching = false;
+      if (anim.key.endsWith(':punch') || /:m1[abc]$/.test(anim.key)) this.punching = false;
       if (anim.key.endsWith(':charge-start')) this.chargeIntroDone = true;
       if (anim.key.endsWith(':transform')) this.finishTransform();
       if (anim.key.endsWith(':revert')) this.finishRevert();
@@ -462,8 +487,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     if (!this.punching && this.shotState === 'idle' && c.pressed('punch')) {
       this.punching = true;
       this.setFlipX(this.facing === -1);
-      this.follow = c.nextHit(this.visualForm);
-      this.anims.play(`${this.visualForm}:punch`);
+      this.m1Step = c.comboStep(this.visualForm);
+      this.follow = this.m1Step > 0;
+      const m1 = `${this.visualForm}:${M1_STEPS[this.m1Step]}`;
+      this.anims.play(this.scene.anims.exists(m1) ? m1 : `${this.visualForm}:punch`);
     }
 
     // --- Q: começa a carregar o tiro ---

@@ -7,6 +7,8 @@ import { KYUBI_CHAKRA_DRAIN_PER_SEC, KYUBI_DAMAGE_MULT, KYUBI_MIN_CHAKRA, KYUBI_
 import { SCALE } from './Player';
 import { rasenganContact } from '../combatRules';
 import { spriteSizeCorrection } from '../spriteGeometry';
+import { sheetCell } from '../gptSheetWidths';
+import { M1_FPS, M1_HIT_FRAME, M1_STEPS, m1Hit } from '../m1Combo';
 
 const WALK_SPEED = 160;
 const RUN_SPEED = 320;
@@ -19,6 +21,25 @@ const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
 
 type Action = 'combo' | 'none' | 'punch' | 'ras-charge' | 'ras-dash' | 'ras-hit' | 'transform' | 'untransform' | 'sage-transform-a' | 'sage-transform-b' | 'rasen-charge' | 'rasen-throw';
 export type NarutoForm = 'normal' | 'kyubi' | 'sage';
+
+/** Prefixo das animações de cada forma ('naruto' = base). */
+type NarutoPrefix = 'naruto' | 'sage' | 'kyubi';
+/**
+ * M1 de 3 golpes (public/fighters-v2/naruto/<forma>/m1a..c.webp). O Kyubi usa o prefixo
+ * naruto_kyubi_ para ganhar a mesma correção de tamanho das outras folhas dele.
+ */
+export const narutoM1Key = (p: NarutoPrefix, step: number) =>
+  `${p === 'naruto' ? 'naruto_base' : 'naruto_' + p}_${M1_STEPS[step] ?? 'm1a'}`;
+export const NARUTO_M1_SHEETS = (['naruto', 'sage', 'kyubi'] as const).flatMap((p) =>
+  M1_STEPS.map((anim, step) => {
+    const url = `/fighters-v2/naruto/${p === 'naruto' ? 'base' : p}/${anim}.webp`;
+    const [w, h] = sheetCell(url);
+    return { key: narutoM1Key(p, step), url, w, h };
+  }),
+);
+/** Soco, chute e finalizador: dano base de cada forma (o Kyubi ainda multiplica). */
+const M1_BASE: Record<NarutoPrefix, number> = { naruto: PUNCH_DAMAGE, sage: 7, kyubi: PUNCH_DAMAGE };
+const M1_REACH = [95, 104, 106];
 
 /** Naruto: chakra no lugar do ki, soco (E) e Rasengan (Q). Todas as tiras olham para a direita. */
 export class Naruto extends Phaser.Physics.Arcade.Sprite {
@@ -76,7 +97,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
   }
 
   /** Prefixo das animações da forma atual. */
-  private get p(): string {
+  private get p(): NarutoPrefix {
     return this.kyubi ? 'kyubi' : this.sage ? 'sage' : 'naruto';
   }
   private get dmgMult(): number {
@@ -125,6 +146,10 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
     make('kyubi:ras-hit', 'naruto_kyubi_ras_c', ALL, 16, 0);
     make('kyubi:charge-start', 'naruto_kyubi_charge', [0, 1, 2, 3], 10, 0);
     make('kyubi:charge-loop', 'naruto_kyubi_charge', [4, 5, 6, 7], 10, -1);
+    for (const p of ['naruto', 'sage', 'kyubi'] as const)
+      M1_STEPS.forEach((anim, step) => {
+        if (scene.textures.exists(narutoM1Key(p, step))) make(`${p}:${anim}`, narutoM1Key(p, step), [0, 1, 2, 3], M1_FPS[step] ?? 12, 0);
+      });
     make('naruto:transform', 'naruto_kyubi_transform', [0, 1, 2, 3, 4, 5, 6, 7, 7], 9, 0);
     make('kyubi:untransform', 'naruto_kyubi_transform', [7, 6, 5, 4, 3, 2, 1, 0], 12, 0);
   }
@@ -142,6 +167,10 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
       if (this.action === 'rasen-throw' && frame.index === 2) this.emit('fire', this.x + this.facing * 65, this.y - 70, this.facing, 1, 'rasenshuriken');
       if (this.action === 'combo' && anim.key.endsWith(':combo') && frame.index === (this.sage ? 6 : 5)) this.melee(106, (this.sage ? 12 : 9) * this.dmgMult);
       if (this.action === 'punch' && anim.key.endsWith(':punch') && frame.index === 5) this.melee(95, PUNCH_DAMAGE * this.dmgMult);
+      if (this.action === 'punch' && /:m1[abc]$/.test(anim.key) && frame.index === M1_HIT_FRAME) {
+        const { dmg, kb } = m1Hit(M1_BASE[this.p], this.m1Step);
+        this.melee(M1_REACH[this.m1Step] ?? 95, dmg * this.dmgMult, kb);
+      }
       if (this.action === 'ras-hit' && !this.hitDone && frame.index >= 5) {
         this.hitDone = true;
         this.melee(130, RASENGAN_DAMAGE * this.dmgMult);
@@ -156,7 +185,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
       if (k === 'rasen-charge') this.setAction('rasen-throw');
       if (k === 'rasen-throw') this.action = 'none';
       if (k === 'charge-start') this.chargeIntroDone = true;
-      if (k === 'combo' || k === 'punch' || k === 'ras-hit') this.action = 'none';
+      if (k === 'combo' || k === 'punch' || k === 'ras-hit' || /^m1[abc]$/.test(k ?? '')) this.action = 'none';
       if (k === 'ras-charge') this.setAction('ras-dash');
       if (k === 'ras-dash') this.setAction('ras-hit');
       if (k === 'transform') this.finishTransform();
@@ -164,9 +193,26 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
     });
   }
 
-  private melee(reach: number, dmg: number): void {
+  private melee(reach: number, dmg: number, kb = this.action === 'punch' ? 65 : 260): void {
     const rect = new Phaser.Geom.Rectangle(this.facing === 1 ? this.x : this.x - reach, this.y - 95, reach, 70);
-    this.emit('melee', rect, dmg, this.facing, this.action === 'punch' ? 65 : 260);
+    this.emit('melee', rect, dmg, this.facing, kb);
+  }
+
+  /** Golpe do M1 em andamento (0 soco, 1 chute, 2 finalizador). */
+  private m1Step = 0;
+  /** M1: soco → chute → finalizador; cada clique na janela emenda o próximo. */
+  private startM1(c: Controls): void {
+    const step = c.comboStep(this.p);
+    const key = `${this.p}:${M1_STEPS[step]}`;
+    if (!this.scene.anims.exists(key)) {
+      this.setAction(step > 0 ? 'combo' : 'punch');
+      return;
+    }
+    this.m1Step = step;
+    this.action = 'punch';
+    this.hitDone = false;
+    this.setFlipX(this.facing === -1);
+    this.anims.play(key);
   }
 
   private setAction(a: Exclude<Action, 'none'>): void {
@@ -281,7 +327,7 @@ export class Naruto extends Phaser.Physics.Arcade.Sprite {
           this.emit('no-ki');
           this.emit('hint', 'Modo 1 cauda precisa de chakra cheio: segure C');
         }
-      } else if (c.pressed('punch')) this.setAction(c.nextHit(this.form) ? 'combo' : 'punch');
+      } else if (c.pressed('punch')) this.startM1(c);
       else if (c.pressed('shoot') && onGround) {
         if (this.power.ki >= cost) {
           this.power.spendKi(cost);

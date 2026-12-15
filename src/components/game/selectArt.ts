@@ -13,6 +13,8 @@ export const SELECT_ART: Record<Pick, string> = {
   jotaro: "/fighters-v2/select/jotaro.webp",
   itadori: "/fighters-v2/select/itadori.webp",
   sung: "/fighters-v2/select/sung.webp",
+  tanjiro: "/fighters-v2/select/tanjiro.webp",
+  ichigo: "/fighters-v2/select/ichigo.webp",
 };
 
 let preloaded = false;

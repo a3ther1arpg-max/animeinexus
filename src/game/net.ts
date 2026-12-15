@@ -9,7 +9,9 @@ export type CharacterId =
   | "frieren"
   | "jotaro"
   | "itadori"
-  | "sung";
+  | "sung"
+  | "tanjiro"
+  | "ichigo";
 
 /**
  * Mensagens da sala. Na luta, `id` diz de qual lutador é (o anfitrião fala pelos bots) e `to`

@@ -10,6 +10,7 @@ export const JOTARO_ANIMS = [
   "air",
   "m1a",
   "m1b",
+  "m1c",
   "special",
   "charge",
 ] as const;
@@ -46,16 +47,14 @@ export const JOTARO_SPEED: Record<JotaroForm, [number, number]> = {
 };
 
 /**
- * M1: dois golpes diferentes (a = soco, b = gancho). `hit` = quadro do Phaser (começa em 1).
- * Alcance na mesma faixa dos outros (Sung 72–92, Goku 95): o Stand não acerta de longe.
+ * M1: três golpes para a frente (a = soco, b = gancho/chute, c = finalizador do Stand).
+ * `hit` = quadro do Phaser (começa em 1). Alcance na mesma faixa dos outros (Sung 72–92, Goku 95).
  */
-export const JOTARO_STRIKE: Record<
-  JotaroForm,
-  { hit: [number, number]; reach: [number, number]; dmg: [number, number]; kb: [number, number] }
-> = {
-  base: { hit: [3, 3], reach: [72, 80], dmg: [6, 9], kb: [70, 300] },
-  quick: { hit: [3, 3], reach: [78, 84], dmg: [7, 10], kb: [80, 320] },
-  ultimate: { hit: [3, 3], reach: [84, 92], dmg: [9, 13], kb: [90, 380] },
+type Triple = [number, number, number];
+export const JOTARO_STRIKE: Record<JotaroForm, { hit: Triple; reach: Triple; dmg: Triple; kb: Triple }> = {
+  base: { hit: [3, 3, 3], reach: [80, 84, 92], dmg: [6, 7, 10], kb: [70, 90, 300] },
+  quick: { hit: [3, 3, 3], reach: [84, 88, 96], dmg: [7, 8, 11], kb: [80, 100, 320] },
+  ultimate: { hit: [3, 3, 3], reach: [90, 96, 104], dmg: [9, 10, 14], kb: [90, 110, 380] },
 };
 
 /** Q base: investida com soco. */

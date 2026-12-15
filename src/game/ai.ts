@@ -1,6 +1,7 @@
 import type { Action } from "./touch";
 import type { Controls } from "./input";
 import type { CharacterId } from "./net";
+import { ComboChain } from "./m1Combo";
 import { AWAKEN_HP_PCT, UPGRADE_HOLD_MS, isFull, type Tier } from "./transformRules";
 
 /**
@@ -14,8 +15,7 @@ export class BotControls implements Controls {
   private held = new Set<Action>();
   private taps = new Set<Action>();
   private punch = false;
-  private comboUntil = 0;
-  private comboForm = "";
+  private chain = new ComboChain();
 
   update(): void {
     this.prev = this.now;
@@ -35,14 +35,13 @@ export class BotControls implements Controls {
     return this.now.has(a) && !this.prev.has(a);
   }
   nextHit(form: string): boolean {
-    const t = performance.now();
-    const follow = this.comboForm === form && t < this.comboUntil;
-    this.comboForm = form;
-    this.comboUntil = follow ? 0 : t + 1050;
-    return follow;
+    return this.chain.step(form, 2) === 1;
+  }
+  comboStep(form: string, length = 3): number {
+    return this.chain.step(form, length);
   }
   resetCombo(): void {
-    this.comboUntil = 0;
+    this.chain.reset();
   }
   /** Segura/solta uma tecla até a próxima decisão. */
   hold(a: Action, on: boolean): void {
@@ -88,6 +87,8 @@ export interface BotView {
   maxEnergy?: number;
   /** Sung: sombras em campo (o Q de novo dispensaria). */
   squad?: boolean;
+  /** Frieren: escudo de hexágonos ligado (o Q de novo desligaria). */
+  barrier?: boolean;
 }
 export interface FoeView {
   x: number;
@@ -245,7 +246,8 @@ const KITS: Record<
   },
   frieren: {
     specials: {
-      sleepy: { min: 90, max: 640, energy: 15 },
+      // Sonolenta: o Q liga o escudo de hexágonos quando o alvo chega perto.
+      sleepy: { min: 0, max: 150, energy: 0 },
       awake: { min: 90, max: 680, energy: 15 },
       staff: { min: 90, max: 720, energy: 20 },
     },
@@ -267,6 +269,24 @@ const KITS: Record<
     },
     // Energia amaldiçoada só sobe acertando: carregar com C não adianta.
     charges: false,
+  },
+  // Tanjiro: Roda d'Água e Garras avançam; o Sol Ardente é de perto.
+  tanjiro: {
+    specials: {
+      base: { min: 0, max: 220, ground: true, energy: 20 },
+      hinokami: { min: 0, max: 150, ground: true, energy: 25 },
+      demon: { min: 0, max: 260, ground: true, energy: 25 },
+    },
+    charges: true,
+  },
+  // Ichigo: Getsuga de longe; o Corte Relâmpago atravessa a distância.
+  ichigo: {
+    specials: {
+      shikai: { min: 90, max: 620, ground: true, energy: 25 },
+      bankai: { min: 40, max: 260, ground: true, energy: 25 },
+      hollow: { min: 90, max: 640, ground: true, energy: 30 },
+    },
+    charges: true,
   },
   // Sung: invoca as sombras da forma (Q) e deixa elas lutarem; vira Monarca com energia sobrando.
   sung: {
@@ -519,6 +539,7 @@ export class BotBrain {
   private wantsSpecial(ch: CharacterId, form: string, me: BotView): boolean {
     if (ch === "itadori" && form === "base") return !me.divergent;
     if (ch === "sung") return !me.squad;
+    if (ch === "frieren" && form === "sleepy") return !me.barrier;
     return true;
   }
 }
